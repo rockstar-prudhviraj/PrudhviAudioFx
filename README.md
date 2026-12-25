@@ -18,7 +18,7 @@ Universal Android audio effects & equalizer app built with Kotlin and Jetpack Co
 
 ## How to Install
 
-Download `prudhviaudiofx-v1.0.apk` from the [Releases](../../releases) page on your Android phone (**Android 10 / API 29+**) and tap to install (allow *"Install unknown apps"* if prompted).
+Download `prudhviaudiofx-v1.1.apk` from the [Releases](../../releases) page on your Android phone (**Android 7.0 / API 24+**) and tap to install (allow *"Install unknown apps"* if prompted).
 
 ## Permissions & Android Notes
 
@@ -35,4 +35,4 @@ Download `prudhviaudiofx-v1.0.apk` from the [Releases](../../releases) page on y
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-- Requires Android Studio / JDK 11+ and Android SDK API 37 (`minSdk = 29`, `targetSdk = 37`).
+- Requires Android Studio / JDK 11+ and Android SDK API 37 (`minSdk = 24`, `targetSdk = 37`).

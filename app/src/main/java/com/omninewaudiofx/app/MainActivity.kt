@@ -101,7 +101,11 @@ class MainActivity : ComponentActivity() {
             }
 
             fun launchScreenCapturePrompt() {
-                val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+                val mgr = ContextCompat.getSystemService(
+                    this@MainActivity,
+                    MediaProjectionManager::class.java,
+                )
                 mgr?.createScreenCaptureIntent()?.let { projectionLauncher.launch(it) }
             }
 
@@ -162,6 +166,7 @@ class MainActivity : ComponentActivity() {
                         sleepRemainingSeconds = sleepRemainingSeconds,
                         onUpdate = ::update,
                         onToggleSystemCapture = { enableCapture ->
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@PrudhviAudioFxContent
                             if (enableCapture) {
                                 OmniFxService.ensureRunning(applicationContext)
                                 val hasRecordPermission = ContextCompat.checkSelfPermission(
@@ -228,6 +233,7 @@ private fun PrudhviAudioFxContent(
     val context = LocalContext.current
     var sleepMinutes by remember { mutableIntStateOf(15) }
     val globalMixAttached = attachedSessions.contains(UniversalDspManager.GLOBAL_SESSION_ID)
+    val systemCaptureSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     val appNames = remember(knownApps) {
         knownApps.map { (sessionId, packageName) ->
             val label = runCatching {
@@ -388,14 +394,20 @@ private fun PrudhviAudioFxContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "System Capture (Experimental 8D / 3D)")
                         Text(
-                            text = "Copies playback for 8D orbiting; plays alongside original audio. " +
-                                "Blocked by DRM/protected apps.",
+                            text = if (systemCaptureSupported) {
+                                "Copies playback for 8D orbiting; plays alongside original audio. " +
+                                    "Blocked by DRM/protected apps."
+                            } else {
+                                "Requires Android 10 (API 29) or higher. " +
+                                    "EQ, Bass, Loudness & 3D Surround still work on all apps."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         )
                     }
                     Switch(
                         checked = systemCaptureActive,
+                        enabled = systemCaptureSupported,
                         onCheckedChange = onToggleSystemCapture,
                     )
                 }

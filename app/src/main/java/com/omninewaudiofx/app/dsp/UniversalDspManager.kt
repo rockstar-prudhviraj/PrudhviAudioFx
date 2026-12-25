@@ -13,10 +13,12 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.omninewaudiofx.app.model.ConnectedSession
 import com.omninewaudiofx.app.model.FxRoutingMode
 import com.omninewaudiofx.app.model.OmniFxState
@@ -52,7 +54,7 @@ class UniversalDspManager(
         val equalizer: Equalizer?,
         val bassBoost: BassBoost?,
         val virtualizer: Virtualizer?,
-        val loudness: LoudnessEnhancer?
+        val loudness: LoudnessEnhancer?,
     )
 
     private val effectsMap = ConcurrentHashMap<Int, SessionEffects>()
@@ -186,7 +188,7 @@ class UniversalDspManager(
             Log.d(
                 TAG,
                 "Attached DSP to session=$sessionId (eq=${eq != null}, bass=${bass != null}, " +
-                    "virt=${virtualizer != null}, loud=${loudness != null})"
+                    "virt=${virtualizer != null}, loud=${loudness != null})",
             )
             true
         } else {
@@ -223,7 +225,7 @@ class UniversalDspManager(
                         bandIndex = i,
                         bandCount = bands,
                         centerFreqHz = centerFreqHz,
-                        state = state
+                        state = state,
                     )
                     val targetMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel).toShort()
                     eq.setBandLevel(i.toShort(), targetMb)
@@ -252,7 +254,7 @@ class UniversalDspManager(
             runCatching {
                 val strength = state.surround3d.coerceIn(0, 1000).toShort()
                 // Avoid stacking native Virtualizer on top of active playback capture widening.
-                virt.enabled = active && !captureActive && strength > 0
+                virt.enabled = active && !captureActive && (strength > 0)
                 if (virt.strengthSupported) {
                     virt.setStrength(strength)
                 }
@@ -265,15 +267,29 @@ class UniversalDspManager(
             runCatching {
                 val gainMb = state.loudnessBoostMb.coerceIn(0, 1500)
                 loudness.setTargetGain(gainMb)
-                loudness.enabled = active && gainMb > 0
+                loudness.enabled = active && (gainMb > 0)
             }.onFailure {
                 Log.w(TAG, "LoudnessEnhancer update failed: ${it.message}")
             }
         }
     }
 
-    @SuppressLint("MissingPermission")
     fun startSystemCapture(projection: MediaProjection): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            runCatching { projection.stop() }
+            onCaptureStatusChanged(
+                false,
+                false,
+                "8D System Capture requires Android 10 (API 29) or higher.",
+            )
+            return false
+        }
+        return startSystemCaptureApi29(projection)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    @SuppressLint("MissingPermission")
+    private fun startSystemCaptureApi29(projection: MediaProjection): Boolean {
         stopSystemCapture()
 
         mediaProjection = projection
@@ -283,7 +299,7 @@ class UniversalDspManager(
                     stopSystemCapture()
                 }
             },
-            Handler(Looper.getMainLooper())
+            Handler(Looper.getMainLooper()),
         )
 
         captureActive = true
@@ -300,39 +316,21 @@ class UniversalDspManager(
             val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfigIn, encoding)
                 .coerceAtLeast(4096)
 
-            val captureConfig = runCatching {
-                AudioPlaybackCaptureConfiguration.Builder(projection)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                    .excludeUid(Process.myUid())
-                    .build()
-            }.getOrElse { error ->
-                Log.e(TAG, "AudioPlaybackCaptureConfiguration failed", error)
-                captureActive = false
-                onCaptureStatusChanged(false, false, "Capture config failed: ${error.message}")
-                return@launch
-            }
-
             val record = runCatching {
-                AudioRecord.Builder()
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(encoding)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(channelConfigIn)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuf * 2)
-                    .setAudioPlaybackCaptureConfig(captureConfig)
-                    .build()
+                createPlaybackCaptureRecord(
+                    projection = projection,
+                    sampleRate = sampleRate,
+                    channelConfigIn = channelConfigIn,
+                    encoding = encoding,
+                    bufferSizeBytes = minBuf * 2,
+                )
             }.getOrElse { error ->
                 Log.e(TAG, "AudioRecord creation failed", error)
                 captureActive = false
                 onCaptureStatusChanged(
                     false,
                     false,
-                    "Microphone/Audio capture permission required or unsupported on this device."
+                    "Microphone/Audio capture permission required or unsupported on this device.",
                 )
                 return@launch
             }
@@ -343,14 +341,14 @@ class UniversalDspManager(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
+                            .build(),
                     )
                     .setAudioFormat(
                         AudioFormat.Builder()
                             .setEncoding(encoding)
                             .setSampleRate(sampleRate)
                             .setChannelMask(channelConfigOut)
-                            .build()
+                            .build(),
                     )
                     .setBufferSizeInBytes(minBuf * 2)
                     .setTransferMode(AudioTrack.MODE_STREAM)
@@ -364,8 +362,8 @@ class UniversalDspManager(
             }
 
             try {
-                if (record.state != AudioRecord.STATE_INITIALIZED ||
-                    track.state != AudioTrack.STATE_INITIALIZED
+                if ((record.state != AudioRecord.STATE_INITIALIZED) ||
+                    (track.state != AudioTrack.STATE_INITIALIZED)
                 ) {
                     onCaptureStatusChanged(false, false, "Audio capture stream failed to initialize.")
                     return@launch
@@ -379,7 +377,7 @@ class UniversalDspManager(
                 var silentBuffers = 0
                 var reportedBlocked = false
 
-                while (isActive && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                while (isActive && (record.recordingState == AudioRecord.RECORDSTATE_RECORDING)) {
                     val read = record.read(shortBuf, 0, shortBuf.size)
                     if (read < 0) {
                         Log.w(TAG, "AudioRecord.read returned error=$read; stopping capture")
@@ -397,7 +395,7 @@ class UniversalDspManager(
 
                         if (!hasSignal) {
                             silentBuffers++
-                            if (silentBuffers > 60 && !reportedBlocked) {
+                            if ((silentBuffers > 60) && !reportedBlocked) {
                                 reportedBlocked = true
                                 onCaptureStatusChanged(true, true, null)
                             }
@@ -415,7 +413,7 @@ class UniversalDspManager(
                             length = read,
                             sampleRate = sampleRate,
                             phase = phase,
-                            state = currentState
+                            state = currentState,
                         )
                         track.write(shortBuf, 0, read)
                     }
@@ -431,6 +429,35 @@ class UniversalDspManager(
             }
         }
         return true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    @SuppressLint("MissingPermission")
+    private fun createPlaybackCaptureRecord(
+        projection: MediaProjection,
+        sampleRate: Int,
+        channelConfigIn: Int,
+        encoding: Int,
+        bufferSizeBytes: Int,
+    ): AudioRecord {
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .excludeUid(Process.myUid())
+            .build()
+
+        return AudioRecord.Builder()
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(encoding)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(channelConfigIn)
+                    .build(),
+            )
+            .setBufferSizeInBytes(bufferSizeBytes)
+            .setAudioPlaybackCaptureConfig(captureConfig)
+            .build()
     }
 
     fun stopSystemCapture() {
@@ -458,7 +485,7 @@ class UniversalDspManager(
         var remainingSeconds = minutes * 60
         onSleepRemainingChanged(remainingSeconds)
         sleepJob = scope.launch {
-            while (remainingSeconds > 0 && isActive) {
+            while ((remainingSeconds > 0) && isActive) {
                 delay(1.seconds)
                 remainingSeconds--
                 onSleepRemainingChanged(remainingSeconds)
@@ -488,7 +515,7 @@ class UniversalDspManager(
         sleepJob = null
         onSleepRemainingChanged(0)
         stopSystemCapture()
-        effectsMap.keys().toList().forEach { detachSessionInternal(it) }
+        effectsMap.keys.toList().forEach { detachSessionInternal(it) }
         knownAppSessions.clear()
         notifySessions()
     }
@@ -502,7 +529,7 @@ class UniversalDspManager(
             bandIndex: Int,
             bandCount: Int,
             centerFreqHz: Float,
-            state: OmniFxState
+            state: OmniFxState,
         ): Float {
             return if (centerFreqHz > 0f) {
                 when {
@@ -525,9 +552,9 @@ class UniversalDspManager(
             length: Int,
             sampleRate: Int,
             phase: Double,
-            state: OmniFxState
+            state: OmniFxState,
         ): Double {
-            if (!state.enabled || (!state.eightD && state.surround3d <= 0)) return phase
+            if (!state.enabled || (!state.eightD && (state.surround3d <= 0))) return phase
 
             var currentPhase = phase
             val phaseStep = if (state.eightD) {
