@@ -291,17 +291,19 @@ class OmniFxService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val (enabled) = _stateFlow.value
+        val state = _stateFlow.value
+        val enabled = state.enabled
+        val presetLabel = state.selectedPreset
         val sessions = _sessionsFlow.value
         val statusText = when {
             !enabled -> "Effects bypassed (OFF)"
-            _captureActiveFlow.value -> "All-app DSP & 8D capture active"
+            _captureActiveFlow.value -> "$presetLabel • Capture DSP active"
             sessions.contains(UniversalDspManager.GLOBAL_SESSION_ID) && (sessions.size > 1) ->
-                "Global Mix + ${sessions.size - 1} app session(s) active"
+                "$presetLabel • Global + ${sessions.size - 1} app(s)"
             sessions.contains(UniversalDspManager.GLOBAL_SESSION_ID) ->
-                "Global Mix active (All Apps)"
+                "$presetLabel • Global Mix (All Apps)"
             sessions.isNotEmpty() ->
-                "Active on ${sessions.size} app session(s)"
+                "$presetLabel • ${sessions.size} app session(s)"
             else ->
                 "Waiting for audio session"
         }
@@ -442,7 +444,10 @@ class OmniFxService : Service() {
             val manager = dspManager
             if (manager != null) {
                 manager.applyState(newState)
-                if ((previous.enabled != newState.enabled) || (previous.routingMode != newState.routingMode)) {
+                if ((previous.enabled != newState.enabled) ||
+                    (previous.routingMode != newState.routingMode) ||
+                    (previous.selectedPreset != newState.selectedPreset)
+                ) {
                     activeService?.updateNotification()
                 }
             } else {

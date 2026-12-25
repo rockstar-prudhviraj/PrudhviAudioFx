@@ -11,6 +11,7 @@ import android.media.AudioTrack
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -22,6 +23,7 @@ import androidx.annotation.RequiresApi
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.model.ReverbMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +57,7 @@ class UniversalDspManager(
         val bassBoost: BassBoost?,
         val virtualizer: Virtualizer?,
         val loudness: LoudnessEnhancer?,
+        val reverb: PresetReverb?,
     )
 
     private val effectsMap = ConcurrentHashMap<Int, SessionEffects>()
@@ -107,13 +110,11 @@ class UniversalDspManager(
                 val globalAttached = attachSessionInternal(GLOBAL_SESSION_ID)
                 globalMixFailed = !globalAttached
                 if (globalAttached) {
-                    // Avoid double-processing apps when Session 0 is active.
                     effectsMap.keys.asSequence()
                         .filter { it > 0 }
                         .toList()
                         .forEach { detachSessionInternal(it) }
                 } else {
-                    // OEM/device rejected Session 0 -> auto-attach every known app session.
                     appSessionIds.forEach { attachSessionInternal(it) }
                     effectsMap.keys.asSequence()
                         .filter { (it > 0) && !knownAppSessions.containsKey(it) }
@@ -139,11 +140,9 @@ class UniversalDspManager(
                         detachSessionInternal(GLOBAL_SESSION_ID)
                         false
                     } else {
-                        // Fall back to global mix if individual sessions failed.
                         !attachSessionInternal(GLOBAL_SESSION_ID)
                     }
                 } else {
-                    // No active session broadcasts -> cover all apps via Session 0.
                     globalMixFailed = !attachSessionInternal(GLOBAL_SESSION_ID)
                 }
             }
@@ -180,15 +179,18 @@ class UniversalDspManager(
         val loudness = runCatching { LoudnessEnhancer(sessionId) }
             .onFailure { Log.w(TAG, "LoudnessEnhancer attach failed for session=$sessionId: ${it.message}") }
             .getOrNull()
+        val reverb = runCatching { PresetReverb(EFFECT_PRIORITY, sessionId) }
+            .onFailure { Log.w(TAG, "PresetReverb attach failed for session=$sessionId: ${it.message}") }
+            .getOrNull()
 
-        return if ((eq != null) || (bass != null) || (virtualizer != null) || (loudness != null)) {
-            val holder = SessionEffects(eq, bass, virtualizer, loudness)
+        return if ((eq != null) || (bass != null) || (virtualizer != null) || (loudness != null) || (reverb != null)) {
+            val holder = SessionEffects(eq, bass, virtualizer, loudness, reverb)
             effectsMap[sessionId] = holder
             applyEffectsToHolder(holder, currentState)
             Log.d(
                 TAG,
                 "Attached DSP to session=$sessionId (eq=${eq != null}, bass=${bass != null}, " +
-                    "virt=${virtualizer != null}, loud=${loudness != null})",
+                    "virt=${virtualizer != null}, loud=${loudness != null}, rev=${reverb != null})",
             )
             true
         } else {
@@ -198,11 +200,12 @@ class UniversalDspManager(
     }
 
     private fun detachSessionInternal(sessionId: Int) {
-        effectsMap.remove(sessionId)?.let { (eq, bass, virtualizer, loudness) ->
+        effectsMap.remove(sessionId)?.let { (eq, bass, virtualizer, loudness, reverb) ->
             runCatching { eq?.release() }
             runCatching { bass?.release() }
             runCatching { virtualizer?.release() }
             runCatching { loudness?.release() }
+            runCatching { reverb?.release() }
             Log.d(TAG, "Detached DSP from session=$sessionId")
         }
     }
@@ -253,7 +256,6 @@ class UniversalDspManager(
         holder.virtualizer?.let { virt ->
             runCatching {
                 val strength = state.surround3d.coerceIn(0, 1000).toShort()
-                // Avoid stacking native Virtualizer on top of active playback capture widening.
                 virt.enabled = active && !captureActive && (strength > 0)
                 if (virt.strengthSupported) {
                     virt.setStrength(strength)
@@ -272,6 +274,25 @@ class UniversalDspManager(
                 Log.w(TAG, "LoudnessEnhancer update failed: ${it.message}")
             }
         }
+
+        holder.reverb?.let { rev ->
+            runCatching {
+                val preset = toNativeReverbPreset(state.reverbMode)
+                val enableNative = active && !captureActive && (state.reverbMode != ReverbMode.OFF) && (state.reverbAmount > 0.01f)
+                rev.preset = preset
+                rev.enabled = enableNative
+            }.onFailure {
+                Log.w(TAG, "PresetReverb update failed: ${it.message}")
+            }
+        }
+    }
+
+    private fun toNativeReverbPreset(mode: ReverbMode): Short = when (mode) {
+        ReverbMode.OFF -> PresetReverb.PRESET_NONE
+        ReverbMode.SMALL_ROOM -> PresetReverb.PRESET_SMALLROOM
+        ReverbMode.MEDIUM_HALL -> PresetReverb.PRESET_MEDIUMHALL
+        ReverbMode.LARGE_HALL -> PresetReverb.PRESET_LARGEHALL
+        ReverbMode.PLATE -> PresetReverb.PRESET_PLATE
     }
 
     fun startSystemCapture(projection: MediaProjection): Boolean {
@@ -280,7 +301,7 @@ class UniversalDspManager(
             onCaptureStatusChanged(
                 false,
                 false,
-                "8D System Capture requires Android 10 (API 29) or higher.",
+                "System Capture (Slowed/Pitch/8D) requires Android 10 (API 29) or higher.",
             )
             return false
         }
@@ -304,7 +325,6 @@ class UniversalDspManager(
 
         captureActive = true
         onCaptureStatusChanged(true, false, null)
-        // Re-apply effects so native Virtualizer yields to playback-capture widening.
         effectsMap.values.forEach { applyEffectsToHolder(it, currentState) }
 
         captureJob = scope.launch(Dispatchers.IO) {
@@ -373,6 +393,7 @@ class UniversalDspManager(
                 track.play()
 
                 val shortBuf = ShortArray(minBuf / 2)
+                val processor = CaptureFxProcessor(sampleRate)
                 var phase = 0.0
                 var silentBuffers = 0
                 var reportedBlocked = false
@@ -408,12 +429,14 @@ class UniversalDspManager(
                             }
                         }
 
+                        val snapshot = currentState
+                        processor.processInPlace(shortBuf, read, snapshot)
                         phase = applySpatialMathInPlace(
                             samples = shortBuf,
                             length = read,
                             sampleRate = sampleRate,
                             phase = phase,
-                            state = currentState,
+                            state = snapshot,
                         )
                         track.write(shortBuf, 0, read)
                     }
@@ -518,6 +541,126 @@ class UniversalDspManager(
         effectsMap.keys.toList().forEach { detachSessionInternal(it) }
         knownAppSessions.clear()
         notifySessions()
+    }
+
+    /**
+     * Stateful real-time capture DSP processor combining:
+     * 1) Hann-windowed dual-tap pitch/speed shifter (for Slowed + Reverb & Nightcore)
+     * 2) 4-comb damped stereo reverb (for warm lush Hall / Cathedral / Plate / Room wash)
+     */
+    class CaptureFxProcessor(sampleRate: Int = 44100) {
+        private val srScale = sampleRate / 44100f
+
+        // Pitch-shifter ring buffer (power of 2 for fast masking)
+        private val grainSize = 4096
+        private val grainMask = grainSize - 1
+        private val pitchBufL = FloatArray(grainSize)
+        private val pitchBufR = FloatArray(grainSize)
+        private var pitchWriteIdx = 0
+        private var pitchPhase = 0.0
+
+        // 4 parallel damped comb filters per channel (Schroeder/Freeverb-inspired primes)
+        private val baseDelaysL = intArrayOf(1557, 1617, 1491, 1422)
+        private val baseDelaysR = intArrayOf(1580, 1640, 1514, 1445)
+        private val maxDelaysL = IntArray(4) { (baseDelaysL[it] * 1.25f * srScale).toInt().coerceAtLeast(64) }
+        private val maxDelaysR = IntArray(4) { (baseDelaysR[it] * 1.25f * srScale).toInt().coerceAtLeast(64) }
+        private val combL = Array(4) { FloatArray(maxDelaysL[it]) }
+        private val combR = Array(4) { FloatArray(maxDelaysR[it]) }
+        private val combIdxL = IntArray(4)
+        private val combIdxR = IntArray(4)
+        private val dampStoreL = FloatArray(4)
+        private val dampStoreR = FloatArray(4)
+
+        fun processInPlace(samples: ShortArray, length: Int, state: OmniFxState) {
+            if (!state.enabled) return
+
+            val speed = state.playbackSpeed.coerceIn(0.65f, 1.35f)
+            val pitchActive = abs(speed - 1.0f) >= 0.01f
+            val wet = if (state.reverbMode == ReverbMode.OFF) 0f else state.reverbAmount.coerceIn(0f, 1f)
+            val reverbActive = wet > 0.01f
+            if (!pitchActive && !reverbActive) return
+
+            val dp = if (pitchActive) (1.0 - speed.toDouble()) / grainSize else 0.0
+            val feedback = state.reverbMode.feedback
+            val damp1 = state.reverbMode.damping
+            val damp2 = 1f - damp1
+            val scale = state.reverbMode.roomScale
+            val dry = 1f - (wet * 0.45f)
+
+            var i = 0
+            while (i + 1 < length) {
+                var left = samples[i].toFloat()
+                var right = samples[i + 1].toFloat()
+
+                // 1) Dual-tap Hann-windowed pitch shift (real-time slowed / nightcore feel)
+                if (pitchActive) {
+                    pitchBufL[pitchWriteIdx] = left
+                    pitchBufR[pitchWriteIdx] = right
+
+                    val p1 = pitchPhase
+                    val p2 = if (p1 + 0.5 >= 1.0) p1 - 0.5 else p1 + 0.5
+
+                    val s1 = sin(PI * p1)
+                    val w1 = (s1 * s1).toFloat()
+                    val w2 = 1f - w1
+
+                    val delay1 = p1 * (grainSize - 2)
+                    val delay2 = p2 * (grainSize - 2)
+
+                    left = w1 * readInterpolated(pitchBufL, pitchWriteIdx, delay1) +
+                        w2 * readInterpolated(pitchBufL, pitchWriteIdx, delay2)
+                    right = w1 * readInterpolated(pitchBufR, pitchWriteIdx, delay1) +
+                        w2 * readInterpolated(pitchBufR, pitchWriteIdx, delay2)
+
+                    pitchWriteIdx = (pitchWriteIdx + 1) and grainMask
+                    pitchPhase += dp
+                    if (pitchPhase >= 1.0) pitchPhase -= 1.0
+                    if (pitchPhase < 0.0) pitchPhase += 1.0
+                }
+
+                // 2) Warm parallel damped stereo comb reverb
+                if (reverbActive) {
+                    var accL = 0f
+                    var accR = 0f
+                    val inL = left * 0.28f
+                    val inR = right * 0.28f
+
+                    for (c in 0 until 4) {
+                        val lenL = (baseDelaysL[c] * scale * srScale).toInt().coerceIn(32, maxDelaysL[c])
+                        val idxL = combIdxL[c] % lenL
+                        val outL = combL[c][idxL]
+                        dampStoreL[c] = outL * damp2 + dampStoreL[c] * damp1
+                        combL[c][idxL] = inL + dampStoreL[c] * feedback
+                        combIdxL[c] = (idxL + 1) % lenL
+                        accL += outL
+
+                        val lenR = (baseDelaysR[c] * scale * srScale).toInt().coerceIn(32, maxDelaysR[c])
+                        val idxR = combIdxR[c] % lenR
+                        val outR = combR[c][idxR]
+                        dampStoreR[c] = outR * damp2 + dampStoreR[c] * damp1
+                        combR[c][idxR] = inR + dampStoreR[c] * feedback
+                        combIdxR[c] = (idxR + 1) % lenR
+                        accR += outR
+                    }
+
+                    left = left * dry + accL * wet * 0.55f
+                    right = right * dry + accR * wet * 0.55f
+                }
+
+                samples[i] = left.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                samples[i + 1] = right.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                i += 2
+            }
+        }
+
+        private fun readInterpolated(buffer: FloatArray, writeIdx: Int, delaySamples: Double): Float {
+            var pos = writeIdx - delaySamples
+            while (pos < 0.0) pos += grainSize
+            val i0 = pos.toInt() and grainMask
+            val i1 = (i0 + 1) and grainMask
+            val frac = (pos - pos.toInt()).toFloat()
+            return buffer[i0] + (buffer[i1] - buffer[i0]) * frac
+        }
     }
 
     companion object {
