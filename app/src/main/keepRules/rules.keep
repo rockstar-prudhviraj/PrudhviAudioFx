@@ -1,12 +1,10 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Keep Android entry points and BroadcastReceiver explicitly safe under R8.
+-keep public class com.prudhviaudiofx.app.MainActivity { *; }
+-keep public class com.prudhviaudiofx.app.service.OmniFxService { *; }
+-keep public class com.prudhviaudiofx.app.dsp.ExternalSessionReceiver { *; }
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep enum names intact for SharedPreferences persistence across versions.
+-keepclassmembers enum com.prudhviaudiofx.app.model.* {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}

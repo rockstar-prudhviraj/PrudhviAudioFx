@@ -28,12 +28,40 @@ class OmniFxDspTest {
     }
 
     @Test
-    fun computeBandGainDb_fallsBackToBandRatioWhenFreqUnavailable() {
+    fun computeBandGainDb_fallsBackToBandRatioWhenFreqUnavailableOrNaN() {
         val state = OmniFxState(bassDb = 6f, midDb = 1f, trebleDb = -2f)
 
         assertEquals(6f, UniversalDspManager.computeBandGainDb(0, 5, -1f, state), 0.001f)
         assertEquals(1f, UniversalDspManager.computeBandGainDb(2, 5, 0f, state), 0.001f)
-        assertEquals(-2f, UniversalDspManager.computeBandGainDb(4, 5, -1f, state), 0.001f)
+        assertEquals(-2f, UniversalDspManager.computeBandGainDb(4, 5, Float.NaN, state), 0.001f)
+        // Degenerate 0-band fallback uses mid gain safely without division by zero.
+        assertEquals(1f, UniversalDspManager.computeBandGainDb(0, 0, -1f, state), 0.001f)
+    }
+
+    @Test
+    fun sanitizedState_clampsAndEliminatesNaNAndInfinity() {
+        val corrupt = OmniFxState(
+            selectedPreset = "   ",
+            bassDb = Float.NaN,
+            midDb = Float.POSITIVE_INFINITY,
+            trebleDb = Float.NEGATIVE_INFINITY,
+            surround3d = 99999,
+            eightDRate = Float.NaN,
+            loudnessBoostMb = -500,
+            reverbAmount = Float.POSITIVE_INFINITY,
+            playbackSpeed = Float.NaN,
+        )
+
+        val safe = corrupt.sanitized()
+        assertEquals("Custom", safe.selectedPreset)
+        assertTrue(safe.bassDb.isFinite() && safe.bassDb in -12f..15f)
+        assertTrue(safe.midDb.isFinite() && safe.midDb in -12f..12f)
+        assertTrue(safe.trebleDb.isFinite() && safe.trebleDb in -12f..12f)
+        assertEquals(1000, safe.surround3d)
+        assertTrue(safe.eightDRate.isFinite() && safe.eightDRate in 0.1f..1.5f)
+        assertEquals(0, safe.loudnessBoostMb)
+        assertTrue(safe.reverbAmount.isFinite() && safe.reverbAmount in 0f..1f)
+        assertEquals(1.0f, safe.playbackSpeed, 0.001f)
     }
 
     @Test
@@ -72,19 +100,21 @@ class OmniFxDspTest {
     }
 
     @Test
-    fun applySpatialMathInPlace_advancesAndWrapsPhaseFor8d() {
+    fun applySpatialMathInPlace_advancesAndWrapsPhaseSafelyWithNaNAndBadLengths() {
         val input = shortArrayOf(10000, 10000, 10000, 10000)
-        val state = OmniFxState(enabled = true, surround3d = 0, eightD = true, eightDRate = 1.0f)
+        val state = OmniFxState(enabled = true, surround3d = 1000, eightD = true, eightDRate = Float.NaN)
 
         val nextPhase = UniversalDspManager.applySpatialMathInPlace(
             samples = input,
-            length = input.size,
-            sampleRate = 4,
-            phase = PI * 1.5,
+            length = 999, // exceeds array size
+            sampleRate = 0, // zero sample rate
+            phase = Double.NaN,
             state = state,
         )
 
-        assertTrue(nextPhase >= 0.0 && nextPhase < 2.0 * PI)
+        assertTrue(nextPhase.isFinite() && nextPhase >= 0.0 && nextPhase < 2.0 * PI)
+        assertEquals(0.0, UniversalDspManager.applySpatialMathInPlace(input, 0, 44100, 0.0, state), 0.0001)
+        assertEquals(0.0, UniversalDspManager.applySpatialMathInPlace(input, 1, 44100, 0.0, state), 0.0001)
     }
 
     @Test
@@ -137,7 +167,6 @@ class OmniFxDspTest {
             playbackSpeed = 0.84f,
         )
 
-        // Feed a burst of sine wave followed by silence to verify reverb tail & stability
         val samples = ShortArray(12000)
         for (frame in 0 until 2000) {
             val v = (sin(2.0 * PI * 440.0 * frame / 44100.0) * 12000.0).toInt().toShort()
@@ -149,5 +178,38 @@ class OmniFxDspTest {
 
         val tailEnergy = (8000 until samples.size).sumOf { abs(samples[it].toInt()) }
         assertTrue("Expected audible reverb tail in silent section", tailEnergy > 0)
+    }
+
+    @Test
+    fun captureFxProcessor_stressTestExtremeInputsAndEdgeLengths() {
+        // Extreme sample rates (invalid 0, huge 999999)
+        listOf(0, -100, 8000, 48000, 999999).forEach { sr ->
+            val processor = UniversalDspManager.CaptureFxProcessor(sampleRate = sr)
+            val fullScale = ShortArray(4096) { if (it % 2 == 0) Short.MAX_VALUE else Short.MIN_VALUE }
+
+            // Extreme settings including NaN
+            val state = OmniFxState(
+                enabled = true,
+                reverbMode = ReverbMode.LARGE_HALL,
+                reverbAmount = 1.0f,
+                playbackSpeed = 0.65f,
+            )
+            processor.processInPlace(fullScale, fullScale.size, state)
+
+            // Odd length & oversized length & negative length
+            processor.processInPlace(fullScale, 3, state)
+            processor.processInPlace(fullScale, 99999, state)
+            processor.processInPlace(fullScale, -1, state)
+            processor.processInPlace(fullScale, 0, state)
+
+            // NaN parameters must not crash or corrupt
+            val nanState = OmniFxState(
+                enabled = true,
+                reverbMode = ReverbMode.PLATE,
+                reverbAmount = Float.NaN,
+                playbackSpeed = Float.POSITIVE_INFINITY,
+            )
+            processor.processInPlace(fullScale, fullScale.size, nanState)
+        }
     }
 }

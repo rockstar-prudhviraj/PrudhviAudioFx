@@ -151,6 +151,7 @@ fun StudioScreen(
     onCancelSleepTimer: () -> Unit,
     initialTab: Int = 0,
     systemCaptureSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+    appVersion: String = "1.2",
 ) {
     val accent = LocalAccentPalette.current
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialTab) }
@@ -247,6 +248,7 @@ fun StudioScreen(
                                 knownApps = knownApps,
                                 globalMixFailed = globalMixFailed,
                                 sleepRemainingSeconds = sleepRemainingSeconds,
+                                appVersion = appVersion,
                                 onUpdate = onUpdate,
                                 onStartSleepTimer = onStartSleepTimer,
                                 onCancelSleepTimer = onCancelSleepTimer,
@@ -1187,6 +1189,7 @@ private fun SystemTab(
     knownApps: List<ConnectedSession>,
     globalMixFailed: Boolean,
     sleepRemainingSeconds: Int,
+    appVersion: String,
     onUpdate: (OmniFxState) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -1413,7 +1416,7 @@ private fun SystemTab(
     }
 
     Text(
-        text = "PrudhviAudioFx v1.1 • Universal Audio Engine • Android 7.0+ (API 24)",
+        text = "PrudhviAudioFx v$appVersion • Universal Audio Engine • Android 7.0+ (API 24)",
         fontSize = 11.sp,
         color = StudioTextSecondary.copy(alpha = 0.7f),
         modifier = Modifier
@@ -1531,7 +1534,7 @@ private fun LabeledSlider(
             }
         }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
+            value = OmniFxState.finiteOrDefault(value, range.start).coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range,
             colors = SliderDefaults.colors(
@@ -1814,6 +1817,7 @@ private fun presetIcon(preset: OmniPreset): ImageVector = when (preset.name) {
 }
 
 private fun formatDb(db: Float): String {
+    if (!db.isFinite()) return "0 dB"
     val rounded = db.roundToInt()
     return if (rounded > 0) "+$rounded dB" else "$rounded dB"
 }

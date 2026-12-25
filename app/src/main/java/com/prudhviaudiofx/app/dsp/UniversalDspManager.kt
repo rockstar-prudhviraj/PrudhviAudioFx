@@ -18,23 +18,25 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
 import com.prudhviaudiofx.app.model.ReverbMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class UniversalDspManager(
@@ -60,8 +62,12 @@ class UniversalDspManager(
         val reverb: PresetReverb?,
     )
 
-    private val effectsMap = ConcurrentHashMap<Int, SessionEffects>()
-    private val knownAppSessions = ConcurrentHashMap<Int, String>()
+    private val dspLock = Any()
+    private val captureLock = Any()
+
+    // Guarded by dspLock
+    private val effectsMap = LinkedHashMap<Int, SessionEffects>()
+    private val knownAppSessions = LinkedHashMap<Int, String>()
 
     @Volatile
     private var currentState: OmniFxState = OmniFxState()
@@ -72,98 +78,158 @@ class UniversalDspManager(
     @Volatile
     private var captureActive: Boolean = false
 
+    @Volatile
+    private var lastRecoveryAttemptMs: Long = 0L
+
+    // Guarded by captureLock
     private var mediaProjection: MediaProjection? = null
     private var captureJob: Job? = null
+
     private var sleepJob: Job? = null
 
     fun applyState(newState: OmniFxState) {
-        val routingChanged = currentState.routingMode != newState.routingMode
-        currentState = newState
-        if (routingChanged || effectsMap.isEmpty()) {
-            reconcileAttachments()
-        } else {
-            effectsMap.values.forEach { holder ->
-                applyEffectsToHolder(holder, newState)
+        val safe = newState.sanitized()
+        val needsRecovery: Boolean
+        val routingChanged: Boolean
+        val isEmpty: Boolean
+        synchronized(dspLock) {
+            routingChanged = currentState.routingMode != safe.routingMode
+            currentState = safe
+            isEmpty = effectsMap.isEmpty()
+            needsRecovery = if (!routingChanged && !isEmpty) {
+                var deadFound = false
+                effectsMap.values.forEach { holder ->
+                    if (!applyEffectsToHolderLocked(holder, safe)) {
+                        deadFound = true
+                    }
+                }
+                deadFound
+            } else {
+                false
             }
+        }
+
+        if (routingChanged || isEmpty) {
+            reconcileAttachments()
+        } else if (needsRecovery) {
+            maybeRecoverDeadEffects()
         }
     }
 
     fun registerAppSession(sessionId: Int, packageName: String) {
         if (sessionId <= 0) return
-        knownAppSessions[sessionId] = packageName.ifBlank { "unknown" }
+        val cleanPkg = packageName.ifBlank { "unknown" }
+        synchronized(dspLock) {
+            // Keep bounded to prevent unbounded growth from misbehaving external apps.
+            if (!knownAppSessions.containsKey(sessionId) && (knownAppSessions.size >= MAX_KNOWN_APP_SESSIONS)) {
+                val oldestKey = knownAppSessions.entries.firstOrNull()?.key
+                if (oldestKey != null) {
+                    knownAppSessions.remove(oldestKey)
+                    detachSessionLocked(oldestKey)
+                }
+            }
+            knownAppSessions[sessionId] = cleanPkg
+        }
         reconcileAttachments()
     }
 
     fun unregisterAppSession(sessionId: Int) {
         if (sessionId <= 0) return
-        knownAppSessions.remove(sessionId)
-        detachSessionInternal(sessionId)
+        synchronized(dspLock) {
+            knownAppSessions.remove(sessionId)
+            detachSessionLocked(sessionId)
+        }
         reconcileAttachments()
     }
 
     fun reconcileAttachments() {
-        val mode = currentState.routingMode
-        val appSessionIds = knownAppSessions.keys.sorted()
+        val snapshotIds: List<Int>
+        val snapshotKnown: List<ConnectedSession>
+        val snapshotFailed: Boolean
 
-        when (mode) {
-            FxRoutingMode.GLOBAL_MIX -> {
-                val globalAttached = attachSessionInternal(GLOBAL_SESSION_ID)
-                globalMixFailed = !globalAttached
-                if (globalAttached) {
-                    effectsMap.keys.asSequence()
-                        .filter { it > 0 }
-                        .toList()
-                        .forEach { detachSessionInternal(it) }
-                } else {
-                    appSessionIds.forEach { attachSessionInternal(it) }
-                    effectsMap.keys.asSequence()
-                        .filter { (it > 0) && !knownAppSessions.containsKey(it) }
-                        .toList()
-                        .forEach { detachSessionInternal(it) }
-                }
-            }
+        synchronized(dspLock) {
+            val mode = currentState.routingMode
+            val appSessionIds = knownAppSessions.keys.sorted()
 
-            FxRoutingMode.AUTO_PER_APP -> {
-                if (appSessionIds.isNotEmpty()) {
-                    var anyAppAttached = false
-                    appSessionIds.forEach { id ->
-                        if (attachSessionInternal(id)) {
-                            anyAppAttached = true
-                        }
-                    }
-                    effectsMap.keys.asSequence()
-                        .filter { (it > 0) && !knownAppSessions.containsKey(it) }
-                        .toList()
-                        .forEach { detachSessionInternal(it) }
-
-                    globalMixFailed = if (anyAppAttached) {
-                        detachSessionInternal(GLOBAL_SESSION_ID)
-                        false
+            when (mode) {
+                FxRoutingMode.GLOBAL_MIX -> {
+                    val globalAttached = attachSessionLocked(GLOBAL_SESSION_ID)
+                    globalMixFailed = !globalAttached
+                    if (globalAttached) {
+                        effectsMap.keys.asSequence()
+                            .filter { it > 0 }
+                            .toList()
+                            .forEach { detachSessionLocked(it) }
                     } else {
-                        !attachSessionInternal(GLOBAL_SESSION_ID)
+                        appSessionIds.forEach { attachSessionLocked(it) }
+                        effectsMap.keys.asSequence()
+                            .filter { (it > 0) && !knownAppSessions.containsKey(it) }
+                            .toList()
+                            .forEach { detachSessionLocked(it) }
                     }
-                } else {
-                    globalMixFailed = !attachSessionInternal(GLOBAL_SESSION_ID)
+                }
+
+                FxRoutingMode.AUTO_PER_APP -> {
+                    if (appSessionIds.isNotEmpty()) {
+                        var anyAppAttached = false
+                        appSessionIds.forEach { id ->
+                            if (attachSessionLocked(id)) {
+                                anyAppAttached = true
+                            }
+                        }
+                        effectsMap.keys.asSequence()
+                            .filter { (it > 0) && !knownAppSessions.containsKey(it) }
+                            .toList()
+                            .forEach { detachSessionLocked(it) }
+
+                        globalMixFailed = if (anyAppAttached) {
+                            detachSessionLocked(GLOBAL_SESSION_ID)
+                            false
+                        } else {
+                            !attachSessionLocked(GLOBAL_SESSION_ID)
+                        }
+                    } else {
+                        globalMixFailed = !attachSessionLocked(GLOBAL_SESSION_ID)
+                    }
+                }
+
+                FxRoutingMode.DUAL -> {
+                    globalMixFailed = !attachSessionLocked(GLOBAL_SESSION_ID)
+                    appSessionIds.forEach { attachSessionLocked(it) }
+                    effectsMap.keys.asSequence()
+                        .filter { (it > 0) && !knownAppSessions.containsKey(it) }
+                        .toList()
+                        .forEach { detachSessionLocked(it) }
                 }
             }
 
-            FxRoutingMode.DUAL -> {
-                globalMixFailed = !attachSessionInternal(GLOBAL_SESSION_ID)
-                appSessionIds.forEach { attachSessionInternal(it) }
-                effectsMap.keys.asSequence()
-                    .filter { (it > 0) && !knownAppSessions.containsKey(it) }
-                    .toList()
-                    .forEach { detachSessionInternal(it) }
+            effectsMap.values.forEach { holder ->
+                applyEffectsToHolderLocked(holder, currentState)
             }
+
+            snapshotIds = effectsMap.keys.sorted()
+            snapshotKnown = knownAppSessions.entries
+                .map { (id, pkg) -> ConnectedSession(sessionId = id, packageName = pkg) }
+                .sortedBy { it.sessionId }
+            snapshotFailed = globalMixFailed
         }
 
-        effectsMap.values.forEach { holder ->
-            applyEffectsToHolder(holder, currentState)
-        }
-        notifySessions()
+        // Notify listeners outside dspLock to eliminate deadlock risk.
+        onSessionsChanged(snapshotIds, snapshotKnown, snapshotFailed)
     }
 
-    private fun attachSessionInternal(sessionId: Int): Boolean {
+    private fun maybeRecoverDeadEffects() {
+        val now = SystemClock.elapsedRealtime()
+        if ((now - lastRecoveryAttemptMs) < RECOVERY_COOLDOWN_MS) return
+        lastRecoveryAttemptMs = now
+        Log.w(TAG, "Detected stale/dead AudioEffect; releasing and re-attaching DSP sessions")
+        synchronized(dspLock) {
+            effectsMap.keys.toList().forEach { detachSessionLocked(it) }
+        }
+        reconcileAttachments()
+    }
+
+    private fun attachSessionLocked(sessionId: Int): Boolean {
         if (sessionId < 0) return false
         if (effectsMap.containsKey(sessionId)) return true
 
@@ -186,7 +252,7 @@ class UniversalDspManager(
         return if ((eq != null) || (bass != null) || (virtualizer != null) || (loudness != null) || (reverb != null)) {
             val holder = SessionEffects(eq, bass, virtualizer, loudness, reverb)
             effectsMap[sessionId] = holder
-            applyEffectsToHolder(holder, currentState)
+            applyEffectsToHolderLocked(holder, currentState)
             Log.d(
                 TAG,
                 "Attached DSP to session=$sessionId (eq=${eq != null}, bass=${bass != null}, " +
@@ -199,7 +265,7 @@ class UniversalDspManager(
         }
     }
 
-    private fun detachSessionInternal(sessionId: Int) {
+    private fun detachSessionLocked(sessionId: Int) {
         effectsMap.remove(sessionId)?.let { (eq, bass, virtualizer, loudness, reverb) ->
             runCatching { eq?.release() }
             runCatching { bass?.release() }
@@ -210,30 +276,38 @@ class UniversalDspManager(
         }
     }
 
-    private fun applyEffectsToHolder(holder: SessionEffects, state: OmniFxState) {
+    /**
+     * Returns `false` if any attached native effect threw an unexpected error
+     * (for example, DEAD_OBJECT after an audioserver restart or device handoff).
+     */
+    private fun applyEffectsToHolderLocked(holder: SessionEffects, state: OmniFxState): Boolean {
         val active = state.enabled
+        var allHealthy = true
 
         holder.equalizer?.let { eq ->
             runCatching {
                 eq.enabled = active
                 val bands = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
+                if ((bands > 0) && (range != null) && (range.size >= 2)) {
+                    val minLevel = minOf(range[0].toInt(), range[1].toInt())
+                    val maxLevel = maxOf(range[0].toInt(), range[1].toInt())
 
-                for (i in 0 until bands) {
-                    val centerFreqHz = runCatching { eq.getCenterFreq(i.toShort()) / 1000f }
-                        .getOrDefault(-1f)
-                    val db = computeBandGainDb(
-                        bandIndex = i,
-                        bandCount = bands,
-                        centerFreqHz = centerFreqHz,
-                        state = state,
-                    )
-                    val targetMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel).toShort()
-                    eq.setBandLevel(i.toShort(), targetMb)
+                    for (i in 0 until bands) {
+                        val centerFreqHz = runCatching { eq.getCenterFreq(i.toShort()) / 1000f }
+                            .getOrDefault(-1f)
+                        val db = computeBandGainDb(
+                            bandIndex = i,
+                            bandCount = bands,
+                            centerFreqHz = centerFreqHz,
+                            state = state,
+                        )
+                        val targetMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel).toShort()
+                        eq.setBandLevel(i.toShort(), targetMb)
+                    }
                 }
             }.onFailure {
+                allHealthy = false
                 Log.w(TAG, "Equalizer update failed: ${it.message}")
             }
         }
@@ -249,6 +323,7 @@ class UniversalDspManager(
                     bass.setStrength(strength)
                 }
             }.onFailure {
+                allHealthy = false
                 Log.w(TAG, "BassBoost update failed: ${it.message}")
             }
         }
@@ -261,6 +336,7 @@ class UniversalDspManager(
                     virt.setStrength(strength)
                 }
             }.onFailure {
+                allHealthy = false
                 Log.w(TAG, "Virtualizer update failed: ${it.message}")
             }
         }
@@ -271,6 +347,7 @@ class UniversalDspManager(
                 loudness.setTargetGain(gainMb)
                 loudness.enabled = active && (gainMb > 0)
             }.onFailure {
+                allHealthy = false
                 Log.w(TAG, "LoudnessEnhancer update failed: ${it.message}")
             }
         }
@@ -278,12 +355,24 @@ class UniversalDspManager(
         holder.reverb?.let { rev ->
             runCatching {
                 val preset = toNativeReverbPreset(state.reverbMode)
-                val enableNative = active && !captureActive && (state.reverbMode != ReverbMode.OFF) && (state.reverbAmount > 0.01f)
+                val enableNative = active && !captureActive &&
+                    (state.reverbMode != ReverbMode.OFF) && (state.reverbAmount > 0.01f)
                 rev.preset = preset
                 rev.enabled = enableNative
             }.onFailure {
+                // Some OEMs don't support PresetReverb on Session 0; do not force retry loop.
                 Log.w(TAG, "PresetReverb update failed: ${it.message}")
             }
+        }
+
+        return allHealthy
+    }
+
+    private fun reapplyAllEffectsSafe() {
+        val stateSnapshot: OmniFxState
+        synchronized(dspLock) {
+            stateSnapshot = currentState
+            effectsMap.values.forEach { applyEffectsToHolderLocked(it, stateSnapshot) }
         }
     }
 
@@ -313,86 +402,104 @@ class UniversalDspManager(
     private fun startSystemCaptureApi29(projection: MediaProjection): Boolean {
         stopSystemCapture()
 
-        mediaProjection = projection
-        projection.registerCallback(
-            object : MediaProjection.Callback() {
-                override fun onStop() {
-                    stopSystemCapture()
-                }
-            },
-            Handler(Looper.getMainLooper()),
-        )
+        synchronized(captureLock) {
+            mediaProjection = projection
+            captureActive = true
+        }
 
-        captureActive = true
+        val callbackRegistered = runCatching {
+            projection.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        val isCurrent = synchronized(captureLock) { mediaProjection === projection }
+                        if (isCurrent) {
+                            stopSystemCapture()
+                        }
+                    }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+        }.onFailure { error ->
+            Log.e(TAG, "MediaProjection.registerCallback failed", error)
+        }.isSuccess
+
+        if (!callbackRegistered) {
+            stopSystemCapture()
+            onCaptureStatusChanged(false, false, "Screen capture session expired. Please try again.")
+            return false
+        }
+
         onCaptureStatusChanged(true, false, null)
-        effectsMap.values.forEach { applyEffectsToHolder(it, currentState) }
+        reapplyAllEffectsSafe()
 
-        captureJob = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO) {
             val sampleRate = 44100
             val channelConfigIn = AudioFormat.CHANNEL_IN_STEREO
             val channelConfigOut = AudioFormat.CHANNEL_OUT_STEREO
             val encoding = AudioFormat.ENCODING_PCM_16BIT
 
-            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfigIn, encoding)
-                .coerceAtLeast(4096)
+            val recordMinBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfigIn, encoding)
+            val trackMinBuf = AudioTrack.getMinBufferSize(sampleRate, channelConfigOut, encoding)
+            val bufferBytes = maxOf(recordMinBuf, trackMinBuf, 4096) * 2
 
-            val record = runCatching {
-                createPlaybackCaptureRecord(
-                    projection = projection,
-                    sampleRate = sampleRate,
-                    channelConfigIn = channelConfigIn,
-                    encoding = encoding,
-                    bufferSizeBytes = minBuf * 2,
-                )
-            }.getOrElse { error ->
-                Log.e(TAG, "AudioRecord creation failed", error)
-                captureActive = false
-                onCaptureStatusChanged(
-                    false,
-                    false,
-                    "Microphone/Audio capture permission required or unsupported on this device.",
-                )
-                return@launch
-            }
-
-            val track = runCatching {
-                AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build(),
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(encoding)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(channelConfigOut)
-                            .build(),
-                    )
-                    .setBufferSizeInBytes(minBuf * 2)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-            }.getOrElse { error ->
-                Log.e(TAG, "AudioTrack creation failed", error)
-                runCatching { record.release() }
-                captureActive = false
-                onCaptureStatusChanged(false, false, "AudioTrack failed: ${error.message}")
-                return@launch
-            }
+            var record: AudioRecord? = null
+            var track: AudioTrack? = null
+            var reportedError: String? = null
 
             try {
+                record = runCatching {
+                    createPlaybackCaptureRecord(
+                        projection = projection,
+                        sampleRate = sampleRate,
+                        channelConfigIn = channelConfigIn,
+                        encoding = encoding,
+                        bufferSizeBytes = bufferBytes,
+                    )
+                }.getOrElse { error ->
+                    Log.e(TAG, "AudioRecord creation failed", error)
+                    reportedError = "Audio capture permission required or unsupported on this device."
+                    null
+                }
+
+                if (record == null) return@launch
+
+                track = runCatching {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build(),
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(encoding)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(channelConfigOut)
+                                .build(),
+                        )
+                        .setBufferSizeInBytes(bufferBytes)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                }.getOrElse { error ->
+                    Log.e(TAG, "AudioTrack creation failed", error)
+                    reportedError = "Unable to open audio output stream: ${error.message}"
+                    null
+                }
+
+                if (track == null) return@launch
+
                 if ((record.state != AudioRecord.STATE_INITIALIZED) ||
                     (track.state != AudioTrack.STATE_INITIALIZED)
                 ) {
-                    onCaptureStatusChanged(false, false, "Audio capture stream failed to initialize.")
+                    reportedError = "Audio capture stream failed to initialize on this device."
                     return@launch
                 }
 
                 record.startRecording()
                 track.play()
 
-                val shortBuf = ShortArray(minBuf / 2)
+                val shortBuf = ShortArray((bufferBytes / 4).coerceAtLeast(1024))
                 val processor = CaptureFxProcessor(sampleRate)
                 var phase = 0.0
                 var silentBuffers = 0
@@ -402,8 +509,13 @@ class UniversalDspManager(
                     val read = record.read(shortBuf, 0, shortBuf.size)
                     if (read < 0) {
                         Log.w(TAG, "AudioRecord.read returned error=$read; stopping capture")
-                        onCaptureStatusChanged(true, false, "Capture interrupted (code $read).")
+                        reportedError = "Capture stopped by system (code $read)."
                         break
+                    }
+                    if (read == 0) {
+                        // Prevent busy-waiting CPU spike when HAL temporarily yields 0 frames.
+                        delay(10.milliseconds)
+                        continue
                     }
                     if (read > 1) {
                         var hasSignal = false
@@ -438,17 +550,49 @@ class UniversalDspManager(
                             phase = phase,
                             state = snapshot,
                         )
-                        track.write(shortBuf, 0, read)
+                        val written = track.write(shortBuf, 0, read)
+                        if (written < 0) {
+                            Log.w(TAG, "AudioTrack.write returned error=$written; stopping capture")
+                            reportedError = "Audio output interrupted (code $written)."
+                            break
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "System capture loop failed safely", t)
+                reportedError = "Capture stopped: ${t.message ?: "unexpected audio error"}"
             } finally {
-                captureActive = false
-                runCatching { record.stop() }
-                runCatching { record.release() }
-                runCatching { track.stop() }
-                runCatching { track.release() }
-                effectsMap.values.forEach { applyEffectsToHolder(it, currentState) }
-                onCaptureStatusChanged(false, false, null)
+                runCatching { record?.stop() }
+                runCatching { record?.release() }
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+
+                val shouldReset = synchronized(captureLock) {
+                    if (mediaProjection === projection) {
+                        mediaProjection = null
+                        captureJob = null
+                        captureActive = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+
+                if (shouldReset) {
+                    runCatching { projection.stop() }
+                    reapplyAllEffectsSafe()
+                    onCaptureStatusChanged(false, false, reportedError)
+                }
+            }
+        }
+
+        synchronized(captureLock) {
+            if (mediaProjection === projection) {
+                captureJob = job
+            } else {
+                job.cancel()
             }
         }
         return true
@@ -484,16 +628,25 @@ class UniversalDspManager(
     }
 
     fun stopSystemCapture() {
-        captureJob?.cancel()
-        captureJob = null
-        val projection = mediaProjection
-        mediaProjection = null
-        if (projection != null) {
-            runCatching { projection.stop() }
-        }
-        if (captureActive) {
+        val jobToCancel: Job?
+        val projectionToStop: MediaProjection?
+        val wasActive: Boolean
+
+        synchronized(captureLock) {
+            jobToCancel = captureJob
+            captureJob = null
+            projectionToStop = mediaProjection
+            mediaProjection = null
+            wasActive = captureActive
             captureActive = false
-            effectsMap.values.forEach { applyEffectsToHolder(it, currentState) }
+        }
+
+        jobToCancel?.cancel()
+        if (projectionToStop != null) {
+            runCatching { projectionToStop.stop() }
+        }
+        if (wasActive) {
+            reapplyAllEffectsSafe()
         }
         onCaptureStatusChanged(false, false, null)
     }
@@ -501,11 +654,12 @@ class UniversalDspManager(
     fun startSleepTimer(minutes: Int) {
         sleepJob?.cancel()
         sleepJob = null
-        if (minutes <= 0) {
+        val safeMinutes = minutes.coerceIn(0, MAX_SLEEP_MINUTES)
+        if (safeMinutes <= 0) {
             onSleepRemainingChanged(0)
             return
         }
-        var remainingSeconds = minutes * 60
+        var remainingSeconds = safeMinutes * 60
         onSleepRemainingChanged(remainingSeconds)
         sleepJob = scope.launch {
             while ((remainingSeconds > 0) && isActive) {
@@ -520,27 +674,35 @@ class UniversalDspManager(
         }
     }
 
-    fun activeSessionIds(): List<Int> = effectsMap.keys.sorted()
+    fun activeSessionIds(): List<Int> = synchronized(dspLock) {
+        effectsMap.keys.sorted()
+    }
 
-    fun knownSessions(): List<ConnectedSession> =
+    fun knownSessions(): List<ConnectedSession> = synchronized(dspLock) {
         knownAppSessions.entries
             .map { (id, pkg) -> ConnectedSession(sessionId = id, packageName = pkg) }
-            .sortedBy { (sessionId) -> sessionId }
+            .sortedBy { it.sessionId }
+    }
 
     fun isGlobalMixFailed(): Boolean = globalMixFailed
-
-    private fun notifySessions() {
-        onSessionsChanged(activeSessionIds(), knownSessions(), globalMixFailed)
-    }
 
     fun releaseAll() {
         sleepJob?.cancel()
         sleepJob = null
         onSleepRemainingChanged(0)
         stopSystemCapture()
-        effectsMap.keys.toList().forEach { detachSessionInternal(it) }
-        knownAppSessions.clear()
-        notifySessions()
+
+        val emptyIds: List<Int>
+        val emptyKnown: List<ConnectedSession>
+        val failed: Boolean
+        synchronized(dspLock) {
+            effectsMap.keys.toList().forEach { detachSessionLocked(it) }
+            knownAppSessions.clear()
+            emptyIds = emptyList()
+            emptyKnown = emptyList()
+            failed = globalMixFailed
+        }
+        onSessionsChanged(emptyIds, emptyKnown, failed)
     }
 
     /**
@@ -549,7 +711,8 @@ class UniversalDspManager(
      * 2) 4-comb damped stereo reverb (for warm lush Hall / Cathedral / Plate / Room wash)
      */
     class CaptureFxProcessor(sampleRate: Int = 44100) {
-        private val srScale = sampleRate / 44100f
+        private val safeSampleRate = sampleRate.coerceIn(8000, 192000)
+        private val srScale = safeSampleRate / 44100f
 
         // Pitch-shifter ring buffer (power of 2 for fast masking)
         private val grainSize = 4096
@@ -572,32 +735,36 @@ class UniversalDspManager(
         private val dampStoreR = FloatArray(4)
 
         fun processInPlace(samples: ShortArray, length: Int, state: OmniFxState) {
-            if (!state.enabled) return
+            if (!state.enabled || (length < 2)) return
+            val safeLen = length.coerceAtMost(samples.size)
 
-            val speed = state.playbackSpeed.coerceIn(0.65f, 1.35f)
+            val speed = OmniFxState.finiteOrDefault(state.playbackSpeed, 1.0f).coerceIn(0.65f, 1.35f)
             val pitchActive = abs(speed - 1.0f) >= 0.01f
-            val wet = if (state.reverbMode == ReverbMode.OFF) 0f else state.reverbAmount.coerceIn(0f, 1f)
+            val wet = if (state.reverbMode == ReverbMode.OFF) {
+                0f
+            } else {
+                OmniFxState.finiteOrDefault(state.reverbAmount, 0f).coerceIn(0f, 1f)
+            }
             val reverbActive = wet > 0.01f
             if (!pitchActive && !reverbActive) return
 
             val dp = if (pitchActive) (1.0 - speed.toDouble()) / grainSize else 0.0
-            val feedback = state.reverbMode.feedback
-            val damp1 = state.reverbMode.damping
+            val feedback = state.reverbMode.feedback.coerceIn(0f, 0.90f)
+            val damp1 = state.reverbMode.damping.coerceIn(0f, 1f)
             val damp2 = 1f - damp1
-            val scale = state.reverbMode.roomScale
+            val scale = state.reverbMode.roomScale.coerceIn(0.25f, 1.25f)
             val dry = 1f - (wet * 0.45f)
 
             var i = 0
-            while (i + 1 < length) {
+            while (i + 1 < safeLen) {
                 var left = samples[i].toFloat()
                 var right = samples[i + 1].toFloat()
 
-                // 1) Dual-tap Hann-windowed pitch shift (real-time slowed / nightcore feel)
                 if (pitchActive) {
                     pitchBufL[pitchWriteIdx] = left
                     pitchBufR[pitchWriteIdx] = right
 
-                    val p1 = pitchPhase
+                    val p1 = OmniFxState.finiteOrDefault(pitchPhase, 0.0).coerceIn(0.0, 0.999999)
                     val p2 = if (p1 + 0.5 >= 1.0) p1 - 0.5 else p1 + 0.5
 
                     val s1 = sin(PI * p1)
@@ -614,11 +781,11 @@ class UniversalDspManager(
 
                     pitchWriteIdx = (pitchWriteIdx + 1) and grainMask
                     pitchPhase += dp
+                    if (!pitchPhase.isFinite()) pitchPhase = 0.0
                     if (pitchPhase >= 1.0) pitchPhase -= 1.0
                     if (pitchPhase < 0.0) pitchPhase += 1.0
                 }
 
-                // 2) Warm parallel damped stereo comb reverb
                 if (reverbActive) {
                     var accL = 0f
                     var accR = 0f
@@ -647,15 +814,22 @@ class UniversalDspManager(
                     right = right * dry + accR * wet * 0.55f
                 }
 
-                samples[i] = left.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                samples[i + 1] = right.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                samples[i] = OmniFxState.finiteOrDefault(left, 0f)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+                samples[i + 1] = OmniFxState.finiteOrDefault(right, 0f)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
                 i += 2
             }
         }
 
         private fun readInterpolated(buffer: FloatArray, writeIdx: Int, delaySamples: Double): Float {
-            var pos = writeIdx - delaySamples
-            while (pos < 0.0) pos += grainSize
+            val safeDelay = OmniFxState.finiteOrDefault(delaySamples, 0.0).coerceIn(0.0, (grainSize - 2).toDouble())
+            var pos = writeIdx - safeDelay
+            if (pos < 0.0) pos += grainSize
             val i0 = pos.toInt() and grainMask
             val i1 = (i0 + 1) and grainMask
             val frac = (pos - pos.toInt()).toFloat()
@@ -666,6 +840,9 @@ class UniversalDspManager(
     companion object {
         private const val TAG = "PrudhviAudioFx"
         private const val EFFECT_PRIORITY = 10
+        private const val MAX_KNOWN_APP_SESSIONS = 32
+        private const val MAX_SLEEP_MINUTES = 1440
+        private const val RECOVERY_COOLDOWN_MS = 1500L
         const val GLOBAL_SESSION_ID = 0
 
         fun computeBandGainDb(
@@ -674,18 +851,19 @@ class UniversalDspManager(
             centerFreqHz: Float,
             state: OmniFxState,
         ): Float {
-            return if (centerFreqHz > 0f) {
+            val safe = state.sanitized()
+            return if (centerFreqHz.isFinite() && (centerFreqHz > 0f)) {
                 when {
-                    centerFreqHz <= 250f -> state.bassDb
-                    centerFreqHz <= 4000f -> state.midDb
-                    else -> state.trebleDb
+                    centerFreqHz <= 250f -> safe.bassDb
+                    centerFreqHz <= 4000f -> safe.midDb
+                    else -> safe.trebleDb
                 }
             } else {
                 val ratio = if (bandCount > 1) bandIndex.toFloat() / (bandCount - 1) else 0.5f
                 when {
-                    ratio < 0.34f -> state.bassDb
-                    ratio < 0.67f -> state.midDb
-                    else -> state.trebleDb
+                    ratio < 0.34f -> safe.bassDb
+                    ratio < 0.67f -> safe.midDb
+                    else -> safe.trebleDb
                 }
             }
         }
@@ -697,38 +875,48 @@ class UniversalDspManager(
             phase: Double,
             state: OmniFxState,
         ): Double {
-            if (!state.enabled || (!state.eightD && (state.surround3d <= 0))) return phase
+            val safePhase = OmniFxState.finiteOrDefault(phase, 0.0)
+            val safe = state.sanitized()
+            if (!safe.enabled || (!safe.eightD && (safe.surround3d <= 0)) || (length < 2)) return safePhase
 
-            var currentPhase = phase
-            val phaseStep = if (state.eightD) {
-                (2.0 * PI * state.eightDRate.coerceIn(0.05f, 2.0f)) / sampleRate.coerceAtLeast(1)
+            val safeLen = length.coerceAtMost(samples.size)
+            var currentPhase = safePhase
+            val phaseStep = if (safe.eightD) {
+                (2.0 * PI * safe.eightDRate.coerceIn(0.05f, 2.0f)) / sampleRate.coerceAtLeast(1)
             } else {
                 0.0
             }
-            val width = 1.0 + (state.surround3d.coerceIn(0, 1000) / 1000.0) * 1.2
+            val width = 1.0 + (safe.surround3d.coerceIn(0, 1000) / 1000.0) * 1.2
 
             var i = 0
-            while (i + 1 < length) {
+            while (i + 1 < safeLen) {
                 var left = samples[i].toDouble()
                 var right = samples[i + 1].toDouble()
 
-                if (state.surround3d > 0) {
+                if (safe.surround3d > 0) {
                     val mid = 0.5 * (left + right)
                     val side = 0.5 * (left - right) * width
                     left = mid + side
                     right = mid - side
                 }
 
-                if (state.eightD) {
+                if (safe.eightD) {
                     val angle = (sin(currentPhase) + 1.0) * (PI / 4.0)
                     left *= cos(angle)
                     right *= sin(angle)
                     currentPhase += phaseStep
                     if (currentPhase >= 2.0 * PI) currentPhase -= 2.0 * PI
+                    if (currentPhase < 0.0) currentPhase += 2.0 * PI
                 }
 
-                samples[i] = left.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                samples[i + 1] = right.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                samples[i] = OmniFxState.finiteOrDefault(left, 0.0)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+                samples[i + 1] = OmniFxState.finiteOrDefault(right, 0.0)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
                 i += 2
             }
             return currentPhase

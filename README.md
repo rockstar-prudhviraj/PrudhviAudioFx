@@ -2,7 +2,17 @@
 
 Universal Android audio effects & equalizer app built with Kotlin and Jetpack Compose. Works across **all playing apps** via Global Mix (Session 0), per-app audio effect session hooks, and experimental playback-capture DSP (Slowed + Reverb, Pitch Shift, Studio Comb Reverb, and 8D Orbit).
 
-## What's New in v1.1
+## What's New in v1.2 (Final Hardened Release)
+
+- **Production Stability & Crash-Proofing**
+  - Thread-safe DSP locking (`dspLock` & `captureLock`) and dead `AudioEffect` auto-recovery after Bluetooth handoffs or `audioserver` restarts.
+  - Full `MediaProjection` / `AudioRecord` / `AudioTrack` exception handling, proper `max(AudioRecord, AudioTrack)` buffer sizing, and CPU busy-wait protection.
+  - `CoroutineExceptionHandler` on the service scope, bounded session queues (max 32), and zero unnecessary background foreground-service starts.
+  - Debounced `SharedPreferences` saves (prevents `QueuedWork` ANRs), plus type-safe and `NaN`/`Infinity`-proof loading & state sanitization.
+  - Explicit R8 keep rules for entry points and enums, safe `ActivityNotFoundException` handling, and dynamic app version display.
+  - Custom monochrome equalizer status-bar icon (`ic_stat_audiofx`).
+
+## Included from v1.1
 
 - **14 Curated Audio Modes across 4 Categories** (`All`, `Vibes`, `Spatial`, `Genre`, `Essentials`):
   - **Vibes:** Slowed + Reverb (`0.84x`), Ultra Slowed (`0.74x`), Nightcore (`1.22x`), Lo-Fi Chill (`0.94x`), Late Night (`0.98x`)
@@ -30,7 +40,7 @@ Universal Android audio effects & equalizer app built with Kotlin and Jetpack Co
 
 ## How to Install
 
-Download `PrudhviAudioFx-v1.1.apk` from the [Releases](../../releases) page on your Android phone (**Android 7.0 / API 24+**) and tap to install (allow *"Install unknown apps"* if prompted).
+Download `PrudhviAudioFx-v1.2.apk` from the [Releases](../../releases) page on your Android phone (**Android 7.0 / API 24+**) and tap to install (allow *"Install unknown apps"* if prompted).
 
 ## Permissions & Android Notes
 

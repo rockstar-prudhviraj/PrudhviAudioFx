@@ -1,5 +1,6 @@
 package com.prudhviaudiofx.app.service
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +27,7 @@ import com.prudhviaudiofx.app.R
 import com.prudhviaudiofx.app.dsp.UniversalDspManager
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.OmniFxState
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +39,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 class OmniFxService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Caught unhandled service coroutine exception safely", throwable)
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private var localDspManager: UniversalDspManager? = null
     private var projectionPromoted = false
     private var audioManager: AudioManager? = null
@@ -60,8 +66,7 @@ class OmniFxService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        _stateFlow.value = runCatching { FxPreferences.load(applicationContext) }
-            .getOrDefault(OmniFxState())
+        _stateFlow.value = FxPreferences.load(applicationContext)
         createNotificationChannel()
         if (!startForegroundCompat(includeMediaProjection = false)) {
             Log.e(TAG, "Initial startForeground failed; stopping service gracefully")
@@ -75,19 +80,20 @@ class OmniFxService : Service() {
                 updateState(
                     applicationContext,
                     _stateFlow.value.copy(enabled = false, eightD = false),
+                    immediateSave = true,
                 )
             },
             onSessionsChanged = { attachedIds, knownApps, globalMixFailed ->
                 _sessionsFlow.value = attachedIds
                 _knownAppsFlow.value = knownApps
                 _globalMixFailedFlow.value = globalMixFailed
-                updateNotification()
+                postNotificationUpdate()
             },
             onCaptureStatusChanged = { active, blocked, error ->
                 _captureActiveFlow.value = active
                 _captureBlockedFlow.value = blocked
                 _captureErrorFlow.value = error
-                updateNotification()
+                postNotificationUpdate()
             },
         ) { seconds ->
             _sleepRemainingSecondsFlow.value = seconds
@@ -108,10 +114,7 @@ class OmniFxService : Service() {
 
         runCatching {
             audioManager = ContextCompat.getSystemService(this, AudioManager::class.java)
-            audioManager?.registerAudioDeviceCallback(
-                audioDeviceCallback,
-                Handler(Looper.getMainLooper()),
-            )
+            audioManager?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
         }.onFailure { error ->
             Log.w(TAG, "Unable to register AudioDeviceCallback: ${error.message}")
         }
@@ -125,20 +128,23 @@ class OmniFxService : Service() {
             }
         }
 
-        when (intent?.action) {
+        val action = runCatching { intent?.action }.getOrNull()
+        when (action) {
             ACTION_START_MEDIA_PROJECTION -> {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    _captureErrorFlow.value = "8D System Capture requires Android 10 (API 29) or higher."
+                    _captureErrorFlow.value = "System Capture requires Android 10 (API 29) or higher."
                     startForegroundCompat(includeMediaProjection = false)
                 } else {
-                    val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-                    val dataIntent = IntentCompat.getParcelableExtra(
-                        intent,
-                        EXTRA_DATA_INTENT,
-                        Intent::class.java,
-                    )
+                    val resultCode = runCatching {
+                        intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+                    }.getOrDefault(0)
+                    val dataIntent = runCatching {
+                        intent?.let {
+                            IntentCompat.getParcelableExtra(it, EXTRA_DATA_INTENT, Intent::class.java)
+                        }
+                    }.getOrNull()
 
-                    if ((resultCode != 0) && (dataIntent != null)) {
+                    if ((resultCode == Activity.RESULT_OK) && (dataIntent != null)) {
                         val promoted = startForegroundCompat(includeMediaProjection = true)
                         if (promoted) {
                             val mgr = ContextCompat.getSystemService(
@@ -151,13 +157,17 @@ class OmniFxService : Service() {
                                 Log.e(TAG, "getMediaProjection failed", it)
                             }.getOrNull()
                             if (projection != null) {
-                                localDspManager?.startSystemCapture(projection)
+                                val started = localDspManager?.startSystemCapture(projection) ?: false
+                                if (!started) {
+                                    startForegroundCompat(includeMediaProjection = false)
+                                }
                             } else {
                                 _captureErrorFlow.value = "Could not start playback capture token."
                                 startForegroundCompat(includeMediaProjection = false)
                             }
                         } else {
                             _captureErrorFlow.value = "System denied media projection foreground service."
+                            startForegroundCompat(includeMediaProjection = false)
                         }
                     } else {
                         startForegroundCompat(includeMediaProjection = projectionPromoted)
@@ -172,8 +182,8 @@ class OmniFxService : Service() {
 
             ACTION_ATTACH_SESSION -> {
                 startForegroundCompat(includeMediaProjection = projectionPromoted)
-                val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, 0)
-                val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: "unknown"
+                val sessionId = runCatching { intent?.getIntExtra(EXTRA_SESSION_ID, 0) ?: 0 }.getOrDefault(0)
+                val pkg = runCatching { intent?.getStringExtra(EXTRA_PACKAGE_NAME) }.getOrNull() ?: "unknown"
                 if ((sessionId > 0) && (pkg != packageName)) {
                     localDspManager?.registerAppSession(sessionId, pkg)
                     refreshSessions()
@@ -182,7 +192,7 @@ class OmniFxService : Service() {
 
             ACTION_DETACH_SESSION -> {
                 startForegroundCompat(includeMediaProjection = projectionPromoted)
-                val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, 0)
+                val sessionId = runCatching { intent?.getIntExtra(EXTRA_SESSION_ID, 0) ?: 0 }.getOrDefault(0)
                 if (sessionId > 0) {
                     localDspManager?.unregisterAppSession(sessionId)
                     refreshSessions()
@@ -192,22 +202,23 @@ class OmniFxService : Service() {
             ACTION_APPLY_STATE -> {
                 startForegroundCompat(includeMediaProjection = projectionPromoted)
                 localDspManager?.applyState(_stateFlow.value)
-                updateNotification()
+                postNotificationUpdate()
             }
 
             ACTION_TOGGLE_ENABLED -> {
                 startForegroundCompat(includeMediaProjection = projectionPromoted)
                 val toggled = _stateFlow.value.copy(enabled = !_stateFlow.value.enabled)
-                updateState(applicationContext, toggled)
+                updateState(applicationContext, toggled, immediateSave = true)
             }
 
             ACTION_SET_SLEEP_TIMER -> {
                 startForegroundCompat(includeMediaProjection = projectionPromoted)
-                val minutes = intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0)
+                val minutes = runCatching { intent?.getIntExtra(EXTRA_SLEEP_MINUTES, 0) ?: 0 }.getOrDefault(0)
                 localDspManager?.startSleepTimer(minutes)
             }
 
             ACTION_STOP_SERVICE -> {
+                flushPendingSave(applicationContext)
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -222,6 +233,8 @@ class OmniFxService : Service() {
     }
 
     override fun onDestroy() {
+        flushPendingSave(applicationContext)
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         audioManager = null
         localDspManager?.releaseAll()
@@ -242,7 +255,7 @@ class OmniFxService : Service() {
         _sessionsFlow.value = localDspManager?.activeSessionIds().orEmpty()
         _knownAppsFlow.value = localDspManager?.knownSessions().orEmpty()
         _globalMixFailedFlow.value = localDspManager?.isGlobalMixFailed() ?: false
-        updateNotification()
+        postNotificationUpdate()
     }
 
     private fun createNotificationChannel() {
@@ -253,7 +266,7 @@ class OmniFxService : Service() {
             "$appName Audio Engine",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Applies equalizer, bass, loudness, and spatial effects across all apps"
+            description = "Applies equalizer, bass, loudness, reverb, and spatial effects across all apps"
         }
         val nm = ContextCompat.getSystemService(this, NotificationManager::class.java)
         nm?.createNotificationChannel(channel)
@@ -311,15 +324,22 @@ class OmniFxService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(appName)
             .setContentText(statusText)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_audiofx)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .addAction(0, if (enabled) "Bypass" else "Enable", togglePendingIntent)
             .addAction(0, "Stop", stopPendingIntent)
             .build()
     }
 
-    internal fun updateNotification() {
+    internal fun postNotificationUpdate() {
+        mainHandler.post {
+            updateNotificationInternal()
+        }
+    }
+
+    private fun updateNotificationInternal() {
         runCatching {
             val nm = ContextCompat.getSystemService(this, NotificationManager::class.java)
             nm?.notify(NOTIFICATION_ID, buildNotification())
@@ -353,6 +373,8 @@ class OmniFxService : Service() {
         private const val TAG = "PrudhviAudioFx"
         private const val CHANNEL_ID = "PrudhviAudioFx_engine_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val MAX_PENDING_SESSIONS = 32
+        private const val SAVE_DEBOUNCE_MS = 250L
 
         const val ACTION_ATTACH_SESSION = "com.prudhviaudiofx.app.action.ATTACH_SESSION"
         const val ACTION_DETACH_SESSION = "com.prudhviaudiofx.app.action.DETACH_SESSION"
@@ -370,6 +392,9 @@ class OmniFxService : Service() {
         const val EXTRA_SLEEP_MINUTES = "com.prudhviaudiofx.app.extra.SLEEP_MINUTES"
 
         private val pendingAppSessions = ConcurrentHashMap<Int, String>()
+        private val saveHandler = Handler(Looper.getMainLooper())
+        @Volatile
+        private var pendingSaveRunnable: Runnable? = null
 
         private val _stateFlow = MutableStateFlow(OmniFxState())
         val stateFlow: StateFlow<OmniFxState> = _stateFlow.asStateFlow()
@@ -411,14 +436,21 @@ class OmniFxService : Service() {
         }
 
         fun ensureRunning(context: Context) {
-            if (activeService != null) return
+            if (activeService != null) {
+                dspManager?.reconcileAttachments()
+                return
+            }
             val intent = Intent(context, OmniFxService::class.java)
             safeStartForegroundService(context, intent)
         }
 
+        fun reportCaptureError(message: String) {
+            _captureErrorFlow.value = message
+        }
+
         fun startMediaProjectionCapture(context: Context, resultCode: Int, dataIntent: Intent) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                _captureErrorFlow.value = "8D System Capture requires Android 10 (API 29) or higher."
+                _captureErrorFlow.value = "System Capture requires Android 10 (API 29) or higher."
                 return
             }
             val intent = Intent(context, OmniFxService::class.java).apply {
@@ -431,24 +463,56 @@ class OmniFxService : Service() {
 
         fun stopMediaProjectionCapture(context: Context) {
             dspManager?.stopSystemCapture()
+            if (activeService == null) return
             val intent = Intent(context, OmniFxService::class.java).apply {
                 action = ACTION_STOP_MEDIA_PROJECTION
             }
             safeStartForegroundService(context, intent)
         }
 
-        fun updateState(context: Context, newState: OmniFxState) {
+        fun flushPendingSave(context: Context) {
+            pendingSaveRunnable?.let { saveHandler.removeCallbacks(it) }
+            pendingSaveRunnable = null
+            FxPreferences.save(context.applicationContext ?: context, _stateFlow.value)
+        }
+
+        private fun scheduleSave(context: Context, immediate: Boolean) {
+            val appCtx = context.applicationContext ?: context
+            pendingSaveRunnable?.let { saveHandler.removeCallbacks(it) }
+            if (immediate) {
+                pendingSaveRunnable = null
+                FxPreferences.save(appCtx, _stateFlow.value)
+            } else {
+                val runnable = Runnable {
+                    pendingSaveRunnable = null
+                    FxPreferences.save(appCtx, _stateFlow.value)
+                }
+                pendingSaveRunnable = runnable
+                saveHandler.postDelayed(runnable, SAVE_DEBOUNCE_MS)
+            }
+        }
+
+        fun updateState(
+            context: Context,
+            newState: OmniFxState,
+            immediateSave: Boolean = false,
+        ) {
             val previous = _stateFlow.value
-            _stateFlow.value = newState
-            FxPreferences.save(context, newState)
+            val safe = newState.sanitized()
+            _stateFlow.value = safe
+
+            val structuralChange = (previous.enabled != safe.enabled) ||
+                (previous.routingMode != safe.routingMode) ||
+                (previous.selectedPreset != safe.selectedPreset) ||
+                (previous.theme != safe.theme)
+
+            scheduleSave(context, immediate = immediateSave || structuralChange)
+
             val manager = dspManager
             if (manager != null) {
-                manager.applyState(newState)
-                if ((previous.enabled != newState.enabled) ||
-                    (previous.routingMode != newState.routingMode) ||
-                    (previous.selectedPreset != newState.selectedPreset)
-                ) {
-                    activeService?.updateNotification()
+                manager.applyState(safe)
+                if (structuralChange) {
+                    activeService?.postNotificationUpdate()
                 }
             } else {
                 val intent = Intent(context, OmniFxService::class.java).apply {
@@ -462,13 +526,18 @@ class OmniFxService : Service() {
             val manager = dspManager
             if (manager != null) {
                 manager.startSleepTimer(minutes)
-            } else {
-                val intent = Intent(context, OmniFxService::class.java).apply {
-                    action = ACTION_SET_SLEEP_TIMER
-                    putExtra(EXTRA_SLEEP_MINUTES, minutes)
-                }
-                safeStartForegroundService(context, intent)
+                return
             }
+            // Do not spin up a foreground service just to cancel a nonexistent timer.
+            if (minutes <= 0) {
+                _sleepRemainingSecondsFlow.value = 0
+                return
+            }
+            val intent = Intent(context, OmniFxService::class.java).apply {
+                action = ACTION_SET_SLEEP_TIMER
+                putExtra(EXTRA_SLEEP_MINUTES, minutes)
+            }
+            safeStartForegroundService(context, intent)
         }
 
         fun notifySessionOpened(context: Context, sessionId: Int, packageName: String) {
@@ -478,7 +547,9 @@ class OmniFxService : Service() {
                 manager.registerAppSession(sessionId, packageName)
                 return
             }
-            pendingAppSessions[sessionId] = packageName.ifBlank { "unknown" }
+            if (pendingAppSessions.size < MAX_PENDING_SESSIONS) {
+                pendingAppSessions[sessionId] = packageName.ifBlank { "unknown" }
+            }
             val intent = Intent(context, OmniFxService::class.java).apply {
                 action = ACTION_ATTACH_SESSION
                 putExtra(EXTRA_SESSION_ID, sessionId)
@@ -495,6 +566,8 @@ class OmniFxService : Service() {
                 manager.unregisterAppSession(sessionId)
                 return
             }
+            // Do not wake up or start a foreground service from background just to detach an unattached session.
+            if (activeService == null) return
             val intent = Intent(context, OmniFxService::class.java).apply {
                 action = ACTION_DETACH_SESSION
                 putExtra(EXTRA_SESSION_ID, sessionId)

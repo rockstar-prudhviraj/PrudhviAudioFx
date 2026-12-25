@@ -84,7 +84,7 @@ data class OmniFxState(
     val routingMode: FxRoutingMode = FxRoutingMode.GLOBAL_MIX,
 ) {
     val needsCaptureForFullEffect: Boolean
-        get() = eightD || (abs(playbackSpeed - 1.0f) >= 0.01f)
+        get() = eightD || (abs(finiteOrDefault(playbackSpeed, 1.0f) - 1.0f) >= 0.01f)
 
     fun applyPreset(preset: OmniPreset): OmniFxState = copy(
         selectedPreset = preset.name,
@@ -98,7 +98,27 @@ data class OmniFxState(
         reverbMode = preset.reverbMode,
         reverbAmount = preset.reverbAmount,
         playbackSpeed = preset.playbackSpeed,
+    ).sanitized()
+
+    fun sanitized(): OmniFxState = copy(
+        selectedPreset = selectedPreset.ifBlank { "Custom" },
+        bassDb = finiteOrDefault(bassDb, 0f).coerceIn(-12f, 15f),
+        midDb = finiteOrDefault(midDb, 0f).coerceIn(-12f, 12f),
+        trebleDb = finiteOrDefault(trebleDb, 0f).coerceIn(-12f, 12f),
+        surround3d = surround3d.coerceIn(0, 1000),
+        eightDRate = finiteOrDefault(eightDRate, 0.25f).coerceIn(0.1f, 1.5f),
+        loudnessBoostMb = loudnessBoostMb.coerceIn(0, 1500),
+        reverbAmount = finiteOrDefault(reverbAmount, 0f).coerceIn(0f, 1f),
+        playbackSpeed = finiteOrDefault(playbackSpeed, 1.0f).coerceIn(0.65f, 1.35f),
     )
+
+    companion object {
+        fun finiteOrDefault(value: Float, fallback: Float): Float =
+            if (value.isFinite()) value else fallback
+
+        fun finiteOrDefault(value: Double, fallback: Double): Double =
+            if (value.isFinite()) value else fallback
+    }
 }
 
 val OmniPresets = listOf(

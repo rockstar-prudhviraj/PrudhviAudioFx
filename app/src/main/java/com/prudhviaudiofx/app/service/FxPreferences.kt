@@ -1,6 +1,8 @@
 package com.prudhviaudiofx.app.service
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
 import com.prudhviaudiofx.app.model.AppTheme
 import com.prudhviaudiofx.app.model.FxRoutingMode
@@ -8,6 +10,7 @@ import com.prudhviaudiofx.app.model.OmniFxState
 import com.prudhviaudiofx.app.model.ReverbMode
 
 object FxPreferences {
+    private const val TAG = "PrudhviAudioFx"
     private const val PREFS_NAME = "PrudhviAudioFx_prefs"
 
     private const val KEY_ENABLED = "enabled"
@@ -26,46 +29,70 @@ object FxPreferences {
     private const val KEY_ROUTING_MODE = "routing_mode"
 
     fun load(context: Context): OmniFxState {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val themeName = prefs.getString(KEY_THEME, AppTheme.PURPLE.name)
-        val routingName = prefs.getString(KEY_ROUTING_MODE, FxRoutingMode.GLOBAL_MIX.name)
-        val reverbName = prefs.getString(KEY_REVERB_MODE, ReverbMode.OFF.name)
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val themeName = prefs.safeString(KEY_THEME, AppTheme.PURPLE.name)
+            val routingName = prefs.safeString(KEY_ROUTING_MODE, FxRoutingMode.GLOBAL_MIX.name)
+            val reverbName = prefs.safeString(KEY_REVERB_MODE, ReverbMode.OFF.name)
 
-        return OmniFxState(
-            enabled = prefs.getBoolean(KEY_ENABLED, true),
-            selectedPreset = prefs.getString(KEY_PRESET, "Flat") ?: "Flat",
-            bassDb = prefs.getFloat(KEY_BASS, 0f).coerceIn(-12f, 15f),
-            midDb = prefs.getFloat(KEY_MID, 0f).coerceIn(-12f, 12f),
-            trebleDb = prefs.getFloat(KEY_TREBLE, 0f).coerceIn(-12f, 12f),
-            surround3d = prefs.getInt(KEY_SURROUND, 0).coerceIn(0, 1000),
-            eightD = prefs.getBoolean(KEY_EIGHT_D, false),
-            eightDRate = prefs.getFloat(KEY_EIGHT_D_RATE, 0.25f).coerceIn(0.1f, 1.5f),
-            loudnessBoostMb = prefs.getInt(KEY_LOUDNESS, 0).coerceIn(0, 1500),
-            reverbMode = ReverbMode.entries.firstOrNull { it.name == reverbName } ?: ReverbMode.OFF,
-            reverbAmount = prefs.getFloat(KEY_REVERB_AMOUNT, 0f).coerceIn(0f, 1f),
-            playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.65f, 1.35f),
-            theme = AppTheme.entries.firstOrNull { it.name == themeName } ?: AppTheme.PURPLE,
-            routingMode = FxRoutingMode.entries.firstOrNull { it.name == routingName }
-                ?: FxRoutingMode.GLOBAL_MIX,
-        )
+            OmniFxState(
+                enabled = prefs.safeBoolean(KEY_ENABLED, true),
+                selectedPreset = prefs.safeString(KEY_PRESET, "Flat"),
+                bassDb = prefs.safeFloat(KEY_BASS, 0f),
+                midDb = prefs.safeFloat(KEY_MID, 0f),
+                trebleDb = prefs.safeFloat(KEY_TREBLE, 0f),
+                surround3d = prefs.safeInt(KEY_SURROUND, 0),
+                eightD = prefs.safeBoolean(KEY_EIGHT_D, false),
+                eightDRate = prefs.safeFloat(KEY_EIGHT_D_RATE, 0.25f),
+                loudnessBoostMb = prefs.safeInt(KEY_LOUDNESS, 0),
+                reverbMode = ReverbMode.entries.firstOrNull { it.name == reverbName } ?: ReverbMode.OFF,
+                reverbAmount = prefs.safeFloat(KEY_REVERB_AMOUNT, 0f),
+                playbackSpeed = prefs.safeFloat(KEY_PLAYBACK_SPEED, 1.0f),
+                theme = AppTheme.entries.firstOrNull { it.name == themeName } ?: AppTheme.PURPLE,
+                routingMode = FxRoutingMode.entries.firstOrNull { it.name == routingName }
+                    ?: FxRoutingMode.GLOBAL_MIX,
+            ).sanitized()
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to load preferences, using defaults: ${error.message}")
+        }.getOrDefault(OmniFxState())
     }
 
     fun save(context: Context, state: OmniFxState) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
-            putBoolean(KEY_ENABLED, state.enabled)
-            putString(KEY_PRESET, state.selectedPreset)
-            putFloat(KEY_BASS, state.bassDb)
-            putFloat(KEY_MID, state.midDb)
-            putFloat(KEY_TREBLE, state.trebleDb)
-            putInt(KEY_SURROUND, state.surround3d)
-            putBoolean(KEY_EIGHT_D, state.eightD)
-            putFloat(KEY_EIGHT_D_RATE, state.eightDRate)
-            putInt(KEY_LOUDNESS, state.loudnessBoostMb)
-            putString(KEY_REVERB_MODE, state.reverbMode.name)
-            putFloat(KEY_REVERB_AMOUNT, state.reverbAmount)
-            putFloat(KEY_PLAYBACK_SPEED, state.playbackSpeed)
-            putString(KEY_THEME, state.theme.name)
-            putString(KEY_ROUTING_MODE, state.routingMode.name)
+        val safe = state.sanitized()
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+                putBoolean(KEY_ENABLED, safe.enabled)
+                putString(KEY_PRESET, safe.selectedPreset)
+                putFloat(KEY_BASS, safe.bassDb)
+                putFloat(KEY_MID, safe.midDb)
+                putFloat(KEY_TREBLE, safe.trebleDb)
+                putInt(KEY_SURROUND, safe.surround3d)
+                putBoolean(KEY_EIGHT_D, safe.eightD)
+                putFloat(KEY_EIGHT_D_RATE, safe.eightDRate)
+                putInt(KEY_LOUDNESS, safe.loudnessBoostMb)
+                putString(KEY_REVERB_MODE, safe.reverbMode.name)
+                putFloat(KEY_REVERB_AMOUNT, safe.reverbAmount)
+                putFloat(KEY_PLAYBACK_SPEED, safe.playbackSpeed)
+                putString(KEY_THEME, safe.theme.name)
+                putString(KEY_ROUTING_MODE, safe.routingMode.name)
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to save preferences: ${error.message}")
         }
     }
+
+    private fun SharedPreferences.safeBoolean(key: String, default: Boolean): Boolean =
+        runCatching { getBoolean(key, default) }.getOrDefault(default)
+
+    private fun SharedPreferences.safeInt(key: String, default: Int): Int =
+        runCatching { getInt(key, default) }.getOrDefault(default)
+
+    private fun SharedPreferences.safeFloat(key: String, default: Float): Float =
+        runCatching {
+            val value = getFloat(key, default)
+            if (value.isFinite()) value else default
+        }.getOrDefault(default)
+
+    private fun SharedPreferences.safeString(key: String, default: String): String =
+        runCatching { getString(key, default) ?: default }.getOrDefault(default)
 }

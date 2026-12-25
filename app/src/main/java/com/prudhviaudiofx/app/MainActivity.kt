@@ -7,6 +7,7 @@ import android.media.audiofx.AudioEffect
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,14 +24,28 @@ import com.prudhviaudiofx.app.ui.theme.PrudhviAudioFxTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            )
+        }
         super.onCreate(savedInstanceState)
 
         OmniFxService.ensureRunning(applicationContext)
         handleIncomingAudioEffectPanelIntent(intent)
+
+        val appVersion = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(0),
+                ).versionName
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0).versionName
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.2"
 
         setContent {
             val state by OmniFxService.stateFlow.collectAsState()
@@ -60,12 +75,25 @@ class MainActivity : ComponentActivity() {
             }
 
             fun launchScreenCapturePrompt() {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    OmniFxService.reportCaptureError("System Capture requires Android 10 (API 29) or higher.")
+                    return
+                }
                 val mgr = ContextCompat.getSystemService(
                     this@MainActivity,
                     MediaProjectionManager::class.java,
                 )
-                mgr?.createScreenCaptureIntent()?.let { projectionLauncher.launch(it) }
+                val captureIntent = runCatching { mgr?.createScreenCaptureIntent() }.getOrNull()
+                if (captureIntent == null) {
+                    OmniFxService.reportCaptureError("Screen capture is not available on this device.")
+                    return
+                }
+                runCatching {
+                    projectionLauncher.launch(captureIntent)
+                }.onFailure { error ->
+                    Log.w(TAG, "Unable to launch screen capture prompt: ${error.message}")
+                    OmniFxService.reportCaptureError("System denied opening the audio capture prompt.")
+                }
             }
 
             val recordAudioPermission = rememberLauncherForActivityResult(
@@ -73,6 +101,8 @@ class MainActivity : ComponentActivity() {
             ) { granted ->
                 if (granted) {
                     launchScreenCapturePrompt()
+                } else {
+                    OmniFxService.reportCaptureError("Microphone permission is required for System Capture.")
                 }
             }
 
@@ -83,7 +113,7 @@ class MainActivity : ComponentActivity() {
                         Manifest.permission.POST_NOTIFICATIONS,
                     ) != PackageManager.PERMISSION_GRANTED)
                 ) {
-                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    runCatching { notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
                 }
             }
 
@@ -109,7 +139,11 @@ class MainActivity : ComponentActivity() {
                             if (hasRecordPermission) {
                                 launchScreenCapturePrompt()
                             } else {
-                                recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                runCatching {
+                                    recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }.onFailure {
+                                    OmniFxService.reportCaptureError("Unable to request audio permission.")
+                                }
                             }
                         } else {
                             OmniFxService.stopMediaProjectionCapture(applicationContext)
@@ -121,9 +155,20 @@ class MainActivity : ComponentActivity() {
                     onCancelSleepTimer = {
                         OmniFxService.setSleepTimer(applicationContext, 0)
                     },
+                    appVersion = appVersion,
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        OmniFxService.ensureRunning(applicationContext)
+    }
+
+    override fun onStop() {
+        OmniFxService.flushPendingSave(applicationContext)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -133,9 +178,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingAudioEffectPanelIntent(intent: Intent?) {
-        if (intent?.action != AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL) return
-        val sessionId = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, -1)
-        val pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME) ?: "unknown"
+        val action = runCatching { intent?.action }.getOrNull() ?: return
+        if (action != AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL) return
+        val sessionId = runCatching {
+            intent?.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, -1) ?: -1
+        }.getOrDefault(-1)
+        val pkg = runCatching {
+            intent?.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+
         if ((sessionId > 0) && (pkg != packageName)) {
             OmniFxService.notifySessionOpened(
                 context = applicationContext,
@@ -143,6 +194,10 @@ class MainActivity : ComponentActivity() {
                 packageName = pkg,
             )
         }
-        setResult(RESULT_OK)
+        runCatching { setResult(RESULT_OK) }
+    }
+
+    companion object {
+        private const val TAG = "PrudhviAudioFx"
     }
 }
