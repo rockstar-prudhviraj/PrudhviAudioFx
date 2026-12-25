@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Equalizer bars (Bass / Mid / Treble / Spatial) -->
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M31,44h6v20h-6z" />
+
+    <path
+        android:fillColor="#C4B5FD"
+        android:pathData="M42,33h6v42h-6z" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53,26h6v56h-6z" />
+
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M64,36h6v36h-6z" />
+
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M75,46h6v16h-6z" />
+
+    <!-- Subtle spatial orbit arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,62A31,14 0,0 0,84,62"
+        android:strokeColor="#8B5CF6"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+</vector>
