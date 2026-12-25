@@ -3,11 +3,11 @@
     <cloud-backup>
         <include
             domain="sharedpref"
-            path="prudhviaudiofx_prefs.xml" />
+            path="PrudhviAudioFx_prefs.xml" />
     </cloud-backup>
     <device-transfer>
         <include
             domain="sharedpref"
-            path="prudhviaudiofx_prefs.xml" />
+            path="PrudhviAudioFx_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

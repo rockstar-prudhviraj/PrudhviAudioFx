@@ -4,17 +4,17 @@ plugins {
 }
 
 android {
-    namespace = "com.omninewaudiofx.app"
+    namespace = "com.prudhviaudiofx.app"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.omninewaudiofx.app"
+        applicationId = "com.prudhviaudiofx.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

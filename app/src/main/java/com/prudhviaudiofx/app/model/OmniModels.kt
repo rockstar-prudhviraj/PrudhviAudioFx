@@ -1,4 +1,4 @@
-package com.omninewaudiofx.app.model
+package com.prudhviaudiofx.app.model
 
 enum class AppTheme(val label: String) {
     PURPLE("Purple"),

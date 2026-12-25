@@ -1,4 +1,4 @@
-package com.omninewaudiofx.app
+package com.prudhviaudiofx.app
 
 import android.Manifest
 import android.content.Intent
@@ -55,13 +55,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.omninewaudiofx.app.dsp.UniversalDspManager
-import com.omninewaudiofx.app.model.AppTheme
-import com.omninewaudiofx.app.model.ConnectedSession
-import com.omninewaudiofx.app.model.FxRoutingMode
-import com.omninewaudiofx.app.model.OmniFxState
-import com.omninewaudiofx.app.model.OmniPresets
-import com.omninewaudiofx.app.service.OmniFxService
+import com.prudhviaudiofx.app.dsp.UniversalDspManager
+import com.prudhviaudiofx.app.model.AppTheme
+import com.prudhviaudiofx.app.model.ConnectedSession
+import com.prudhviaudiofx.app.model.FxRoutingMode
+import com.prudhviaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.model.OmniPresets
+import com.prudhviaudiofx.app.service.OmniFxService
 import java.util.Locale
 import kotlin.math.roundToInt
 

@@ -1,4 +1,4 @@
-package com.omninewaudiofx.app
+package com.prudhviaudiofx.app
 
 import org.junit.Test
 

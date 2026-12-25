@@ -1,4 +1,4 @@
-# prudhviaudiofx
+# PrudhviAudioFx
 
 Universal Android audio effects & equalizer app built with Kotlin and Jetpack Compose. Works across **all playing apps** via Global Mix (Session 0), per-app audio effect session hooks, and experimental playback-capture 8D spatial orbit.
 
@@ -13,12 +13,12 @@ Universal Android audio effects & equalizer app built with Kotlin and Jetpack Co
 - **6 Built-in Presets** — Flat, Bass Boost, 8D Orbit, 3D Theater, Vocal, and Loud Club.
 - **Persistent Settings** — Automatically saves and restores enabled state, preset, EQ/bass/loudness, 3D/8D settings, theme, and routing mode via `SharedPreferences`.
 - **Notification Quick Controls & Audio Device Re-Sync** — Bypass/Enable and Stop actions directly in the persistent notification, plus `AudioDeviceCallback` auto-reconciliation when headphones/Bluetooth/USB outputs change.
-- **System Equalizer Panel Integration** — Supports `DISPLAY_AUDIO_EFFECT_CONTROL_PANEL` so music apps can launch **prudhviaudiofx** directly as their equalizer.
+- **System Equalizer Panel Integration** — Supports `DISPLAY_AUDIO_EFFECT_CONTROL_PANEL` so music apps can launch **PrudhviAudioFx** directly as their equalizer.
 - **5 Accent Themes & Sleep Timer** — Purple, Blue, Green, Sunset, and Slate themes, plus a sleep timer with live countdown.
 
 ## How to Install
 
-Download `prudhviaudiofx-v1.1.apk` from the [Releases](../../releases) page on your Android phone (**Android 7.0 / API 24+**) and tap to install (allow *"Install unknown apps"* if prompted).
+Download `PrudhviAudioFx-v1.2.apk` from the [Releases](../../releases) page on your Android phone (**Android 7.0 / API 24+**) and tap to install (allow *"Install unknown apps"* if prompted).
 
 ## Permissions & Android Notes
 

@@ -1,8 +1,8 @@
-package com.omninewaudiofx.app
+package com.prudhviaudiofx.app
 
-import com.omninewaudiofx.app.dsp.UniversalDspManager
-import com.omninewaudiofx.app.model.OmniFxState
-import com.omninewaudiofx.app.model.OmniPresets
+import com.prudhviaudiofx.app.dsp.UniversalDspManager
+import com.prudhviaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.model.OmniPresets
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

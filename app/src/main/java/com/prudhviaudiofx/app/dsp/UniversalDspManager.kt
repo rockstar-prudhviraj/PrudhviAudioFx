@@ -1,6 +1,6 @@
 @file:Suppress("DEPRECATION")
 
-package com.omninewaudiofx.app.dsp
+package com.prudhviaudiofx.app.dsp
 
 import android.annotation.SuppressLint
 import android.media.AudioAttributes
@@ -19,9 +19,9 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import androidx.annotation.RequiresApi
-import com.omninewaudiofx.app.model.ConnectedSession
-import com.omninewaudiofx.app.model.FxRoutingMode
-import com.omninewaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.model.ConnectedSession
+import com.prudhviaudiofx.app.model.FxRoutingMode
+import com.prudhviaudiofx.app.model.OmniFxState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -521,7 +521,7 @@ class UniversalDspManager(
     }
 
     companion object {
-        private const val TAG = "prudhviaudiofx"
+        private const val TAG = "PrudhviAudioFx"
         private const val EFFECT_PRIORITY = 10
         const val GLOBAL_SESSION_ID = 0
 

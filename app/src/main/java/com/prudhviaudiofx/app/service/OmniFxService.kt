@@ -1,4 +1,4 @@
-package com.omninewaudiofx.app.service
+package com.prudhviaudiofx.app.service
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -21,11 +21,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import com.omninewaudiofx.app.MainActivity
-import com.omninewaudiofx.app.R
-import com.omninewaudiofx.app.dsp.UniversalDspManager
-import com.omninewaudiofx.app.model.ConnectedSession
-import com.omninewaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.MainActivity
+import com.prudhviaudiofx.app.R
+import com.prudhviaudiofx.app.dsp.UniversalDspManager
+import com.prudhviaudiofx.app.model.ConnectedSession
+import com.prudhviaudiofx.app.model.OmniFxState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -348,24 +348,24 @@ class OmniFxService : Service() {
     }
 
     companion object {
-        private const val TAG = "prudhviaudiofx"
-        private const val CHANNEL_ID = "prudhviaudiofx_engine_channel"
+        private const val TAG = "PrudhviAudioFx"
+        private const val CHANNEL_ID = "PrudhviAudioFx_engine_channel"
         private const val NOTIFICATION_ID = 1001
 
-        const val ACTION_ATTACH_SESSION = "com.omninewaudiofx.app.action.ATTACH_SESSION"
-        const val ACTION_DETACH_SESSION = "com.omninewaudiofx.app.action.DETACH_SESSION"
-        const val ACTION_APPLY_STATE = "com.omninewaudiofx.app.action.APPLY_STATE"
-        const val ACTION_TOGGLE_ENABLED = "com.omninewaudiofx.app.action.TOGGLE_ENABLED"
-        const val ACTION_START_MEDIA_PROJECTION = "com.omninewaudiofx.app.action.START_MEDIA_PROJECTION"
-        const val ACTION_STOP_MEDIA_PROJECTION = "com.omninewaudiofx.app.action.STOP_MEDIA_PROJECTION"
-        const val ACTION_SET_SLEEP_TIMER = "com.omninewaudiofx.app.action.SET_SLEEP_TIMER"
-        const val ACTION_STOP_SERVICE = "com.omninewaudiofx.app.action.STOP_SERVICE"
+        const val ACTION_ATTACH_SESSION = "com.prudhviaudiofx.app.action.ATTACH_SESSION"
+        const val ACTION_DETACH_SESSION = "com.prudhviaudiofx.app.action.DETACH_SESSION"
+        const val ACTION_APPLY_STATE = "com.prudhviaudiofx.app.action.APPLY_STATE"
+        const val ACTION_TOGGLE_ENABLED = "com.prudhviaudiofx.app.action.TOGGLE_ENABLED"
+        const val ACTION_START_MEDIA_PROJECTION = "com.prudhviaudiofx.app.action.START_MEDIA_PROJECTION"
+        const val ACTION_STOP_MEDIA_PROJECTION = "com.prudhviaudiofx.app.action.STOP_MEDIA_PROJECTION"
+        const val ACTION_SET_SLEEP_TIMER = "com.prudhviaudiofx.app.action.SET_SLEEP_TIMER"
+        const val ACTION_STOP_SERVICE = "com.prudhviaudiofx.app.action.STOP_SERVICE"
 
-        const val EXTRA_SESSION_ID = "com.omninewaudiofx.app.extra.SESSION_ID"
-        const val EXTRA_PACKAGE_NAME = "com.omninewaudiofx.app.extra.PACKAGE_NAME"
-        const val EXTRA_RESULT_CODE = "com.omninewaudiofx.app.extra.RESULT_CODE"
-        const val EXTRA_DATA_INTENT = "com.omninewaudiofx.app.extra.DATA_INTENT"
-        const val EXTRA_SLEEP_MINUTES = "com.omninewaudiofx.app.extra.SLEEP_MINUTES"
+        const val EXTRA_SESSION_ID = "com.prudhviaudiofx.app.extra.SESSION_ID"
+        const val EXTRA_PACKAGE_NAME = "com.prudhviaudiofx.app.extra.PACKAGE_NAME"
+        const val EXTRA_RESULT_CODE = "com.prudhviaudiofx.app.extra.RESULT_CODE"
+        const val EXTRA_DATA_INTENT = "com.prudhviaudiofx.app.extra.DATA_INTENT"
+        const val EXTRA_SLEEP_MINUTES = "com.prudhviaudiofx.app.extra.SLEEP_MINUTES"
 
         private val pendingAppSessions = ConcurrentHashMap<Int, String>()
 

@@ -2,5 +2,5 @@
 <full-backup-content>
     <include
         domain="sharedpref"
-        path="prudhviaudiofx_prefs.xml" />
+        path="PrudhviAudioFx_prefs.xml" />
 </full-backup-content>

@@ -1,11 +1,11 @@
-package com.omninewaudiofx.app.dsp
+package com.prudhviaudiofx.app.dsp
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.util.Log
-import com.omninewaudiofx.app.service.OmniFxService
+import com.prudhviaudiofx.app.service.OmniFxService
 
 class ExternalSessionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,6 +35,6 @@ class ExternalSessionReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private const val TAG = "prudhviaudiofx"
+        private const val TAG = "PrudhviAudioFx"
     }
 }

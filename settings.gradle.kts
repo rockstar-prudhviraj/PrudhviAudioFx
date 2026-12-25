@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OmninewAudioFX"
+rootProject.name = "PrudhviAudioFx"
 include(":app")
  

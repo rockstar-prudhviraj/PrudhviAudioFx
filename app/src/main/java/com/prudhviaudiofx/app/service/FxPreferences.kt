@@ -1,13 +1,13 @@
-package com.omninewaudiofx.app.service
+package com.prudhviaudiofx.app.service
 
 import android.content.Context
 import androidx.core.content.edit
-import com.omninewaudiofx.app.model.AppTheme
-import com.omninewaudiofx.app.model.FxRoutingMode
-import com.omninewaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.model.AppTheme
+import com.prudhviaudiofx.app.model.FxRoutingMode
+import com.prudhviaudiofx.app.model.OmniFxState
 
 object FxPreferences {
-    private const val PREFS_NAME = "prudhviaudiofx_prefs"
+    private const val PREFS_NAME = "PrudhviAudioFx_prefs"
 
     private const val KEY_ENABLED = "enabled"
     private const val KEY_PRESET = "selected_preset"
