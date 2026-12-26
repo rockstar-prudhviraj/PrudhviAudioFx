@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0).versionName
             }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.3"
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.3.1"
 
         setContent {
             val state by OmniFxService.stateFlow.collectAsState()

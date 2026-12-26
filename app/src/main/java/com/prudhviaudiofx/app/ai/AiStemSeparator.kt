@@ -3,6 +3,7 @@ package com.prudhviaudiofx.app.ai
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import com.prudhviaudiofx.app.dsp.AudioFocusStft
@@ -112,9 +113,47 @@ object AiStemSeparator {
         return f.isFile && f.length() > 40L * 1024L * 1024L
     }
 
-    fun isOrtAvailable(): Boolean = runCatching {
-        OrtEnvironment.getEnvironment() != null
-    }.getOrDefault(false)
+    @Volatile
+    private var ortClassPresent: Boolean? = null
+
+    /** Fast non-blocking availability check (does NOT initialize native ORT on main thread). */
+    fun isOrtAvailable(): Boolean {
+        ortClassPresent?.let { return it }
+        val present = runCatching {
+            Class.forName("ai.onnxruntime.OrtEnvironment", false, AiStemSeparator::class.java.classLoader)
+            true
+        }.getOrDefault(false)
+        ortClassPresent = present
+        return present
+    }
+
+    /** Ensure device has enough RAM before loading or executing the UVR-MDX-NET graph. */
+    fun ensureSufficientMemory(context: Context, requiredMb: Long = 160L) {
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            val availMb = info.availMem / (1024L * 1024L)
+            if (info.lowMemory || availMb < requiredMb) {
+                throw IllegalStateException(
+                    "Low memory (${availMb} MB free) — close background apps and try again",
+                )
+            }
+        }.onFailure { err ->
+            if (err is IllegalStateException) throw err
+        }
+    }
+
+    private fun ensureDiskSpaceForModel(dir: File) {
+        val requiredBytes = 120L * 1024L * 1024L
+        val checkDir = if (dir.exists()) dir else dir.parentFile ?: dir
+        val usable = runCatching { checkDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        if (usable < requiredBytes) {
+            val needMb = requiredBytes / (1024L * 1024L)
+            val freeMb = usable / (1024L * 1024L)
+            throw IllegalStateException("Need ~${needMb} MB free storage for AI model (${freeMb} MB available)")
+        }
+    }
 
     fun ensureModelDownloaded(
         context: Context,
@@ -125,6 +164,7 @@ object AiStemSeparator {
         if (isModelReady(context)) return target
 
         target.parentFile?.mkdirs()
+        ensureDiskSpaceForModel(target.parentFile ?: context.filesDir)
         val tmp = File(target.parentFile, "$MODEL_FILENAME.tmp")
         var lastErr: Throwable? = null
 
@@ -230,27 +270,33 @@ object AiStemSeparator {
         right: FloatArray,
         cancelled: AtomicBoolean = AtomicBoolean(false),
     ): Pair<FloatArray, FloatArray> {
+        ensureSufficientMemory(context, requiredMb = 140L)
         val model = ensureModelDownloaded(context, cancelled = cancelled)
-        val (env, session) = getSession(model)
-        val inputName = session.inputNames.firstOrNull() ?: "input"
+        return try {
+            val (env, session) = getSession(model)
+            val inputName = session.inputNames.firstOrNull() ?: "input"
 
-        val specData = stftChunk(left, right)
-        val shape = longArrayOf(1L, 4L, DIM_F.toLong(), DIM_T.toLong())
+            val specData = stftChunk(left, right)
+            val shape = longArrayOf(1L, 4L, DIM_F.toLong(), DIM_T.toLong())
 
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(specData), shape).use { tensor ->
-            session.run(mapOf(inputName to tensor)).use { result ->
-                val outTensor = result[0] as OnnxTensor
-                val outArr = FloatArray(4 * DIM_F * DIM_T)
-                outTensor.floatBuffer.get(outArr)
-                val (instL, instR) = istftChunk(outArr)
-                for (i in 0 until CHUNK_SIZE) {
-                    val l = instL[i] * COMPENSATE
-                    val r = instR[i] * COMPENSATE
-                    instL[i] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
-                    instR[i] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(specData), shape).use { tensor ->
+                session.run(mapOf(inputName to tensor)).use { result ->
+                    val outTensor = result[0] as OnnxTensor
+                    val outArr = FloatArray(4 * DIM_F * DIM_T)
+                    outTensor.floatBuffer.get(outArr)
+                    val (instL, instR) = istftChunk(outArr)
+                    for (i in 0 until CHUNK_SIZE) {
+                        val l = instL[i] * COMPENSATE
+                        val r = instR[i] * COMPENSATE
+                        instL[i] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
+                        instR[i] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
+                    }
+                    instL to instR
                 }
-                return instL to instR
             }
+        } catch (oom: OutOfMemoryError) {
+            releaseSession()
+            throw IllegalStateException("Out of memory during AI separation — close background apps and retry", oom)
         }
     }
 
@@ -275,6 +321,7 @@ object AiStemSeparator {
             )
         }
 
+        ensureSufficientMemory(context, requiredMb = 180L)
         ensureModelDownloaded(context, cancelled = cancelled) { pct, msg ->
             onProgress((pct * 0.25f).toInt(), msg)
         }

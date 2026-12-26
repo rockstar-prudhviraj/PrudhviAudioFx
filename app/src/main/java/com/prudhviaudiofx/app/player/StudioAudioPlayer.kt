@@ -320,19 +320,25 @@ class StudioAudioPlayer(
                 ) { pct, status ->
                     _uiState.value = _uiState.value.copy(aiProgress = pct, aiStatus = status)
                 }
+                var attached = false
                 synchronized(pcmLock) {
                     // Only attach if the same track is still loaded
-                    if (pcm != null && pcm!!.size == mixCopy.size) {
+                    if (pcm != null && pcm?.size == mixCopy.size) {
                         stems = result
+                        attached = true
                     }
                 }
                 _uiState.value = _uiState.value.copy(
                     aiRunning = false,
-                    aiReady = true,
-                    aiProgress = 100,
+                    aiReady = attached,
+                    aiProgress = if (attached) 100 else 0,
                     modelDownloaded = AiStemSeparator.isModelReady(context),
-                    aiStatus = "AI stems ready — switch Music / Instr. / Voice instantly!",
-                    statusMessage = "AI stems separated cleanly",
+                    aiStatus = if (attached) {
+                        "AI stems ready — switch Music / Instr. / Voice instantly!"
+                    } else {
+                        "Track changed during AI separation — run again for this track"
+                    },
+                    statusMessage = if (attached) "AI stems separated cleanly" else null,
                 )
             } catch (t: Throwable) {
                 val msg = if (aiCancelFlag.get()) "AI separation cancelled" else "AI error: ${t.message}"

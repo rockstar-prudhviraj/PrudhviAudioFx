@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.3%20(Latest)-7C3AED?style=for-the-badge" alt="Latest Release v1.3" />
+    <img src="https://img.shields.io/badge/Release-v1.3.1%20(Latest)-7C3AED?style=for-the-badge" alt="Latest Release v1.3.1" />
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-059669?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.2-6366F1?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
@@ -18,13 +18,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/download/v1.3.0/PrudhviAudioFx-v1.3-arm64-v8a.apk"><strong>⬇ Download v1.3 (arm64-v8a • 14.2 MB, Recommended)</strong></a>
+  <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/download/v1.3.1/PrudhviAudioFx-v1.3.1-arm64-v8a.apk"><strong>⬇ Download v1.3.1 (arm64-v8a • 14.24 MB, Recommended)</strong></a>
   &nbsp;•&nbsp;
   <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/latest">All Downloads (32-bit / Universal)</a>
   &nbsp;•&nbsp;
   <a href="#screenshots">Screenshots</a>
   &nbsp;•&nbsp;
-  <a href="#whats-new-in-v13">What's New</a>
+  <a href="#whats-new-in-v131">What's New</a>
 </p>
 
 ---
@@ -52,8 +52,13 @@
 
 ---
 
-## What's New in v1.3
+## What's New in v1.3.1
 
+- **Hardened Stability & Anti-Crash Protection**
+  - **Zero Telemetry & Faster Startup:** Removed ONNX Runtime's auto-merged `ai.onnxruntime.TelemetryInitializer` ContentProvider via `tools:node="remove"`, eliminating its startup `UnsatisfiedLinkError` warning and reducing cold launch time (`3.63s` → `2.05s` on emulator).
+  - **Re-Entrancy-Safe Watchdog & Memory Trimming:** Added an `AtomicBoolean` re-entrancy guard in `CrashWatchdog` so secondary errors during crash cleanup can never loop; added `onTrimMemory(TRIM_MEMORY_BACKGROUND)` / `onLowMemory()` hooks in `OmniApplication` to automatically release idle AI sessions under RAM pressure.
+  - **OOM, Disk-Space & Thermal Guards:** Lazy `isOrtAvailable()` check (no native ORT load on main thread), RAM headroom check before loading models, `OutOfMemoryError` recovery calling `releaseSession()`, free disk-space checks before downloading models (`120 MB`) or exporting WAVs (`needed + 4 MB`), and Android 10+ `PowerManager` thermal throttling (`THERMAL_STATUS_SEVERE` → `20s` cooldown fallback to STFT).
+  - **True RMS Silence Fast-Path & Track-Switch Race Fix:** `LiveAiSeparator` skips buffering/inferring silence when audio is idle, and `StudioAudioPlayer` guards against stale `aiReady` flags when switching tracks during AI separation.
 - **Audio Focus (Zero-Alloc Pure Kotlin STFT)**
   - Instant 4-mode switching: **Full Mix**, **Only Music** (softens vocals, widens music), **Only Instruments** (strong center vocal suppression, bass kept), and **Only Voice** (isolates center vocals, cuts sub-bass & side music).
   - Pure Kotlin 2048-pt Hann 75%-overlap STFT — no NDK/JNI crash risks, works across all Android ABIs (API 24+).
@@ -66,21 +71,18 @@
   - Play any local audio file (MP3, WAV, FLAC, M4A, OGG, OPUS) via Android SAF or audition immediately with the built-in **Demo Loop**.
   - Memory-bounded decoding (~64 MB PCM cap) and thread-safe playback lock prevent OOMs and audio glitches on low-RAM phones.
   - Export processed **16-bit stereo PCM WAV** files atomically to `Music/PrudhviAudioFx` (`MediaStore IS_PENDING` on Android 10+, temp-rename on Android 7–9).
-- **Anti-Crash Watchdog & Safe Mode Recovery**
-  - Detects rapid crash loops (unclean restart within 15 s) on startup and automatically resets heavy DSP flags (`focusMode = FULL`, `liveAiEnabled = false`, `eightD = false`, `playbackSpeed = 1.0x`) so the app always recovers cleanly.
-  - Bounded `crash.log` (max 256 KB) with guarded cleanup hooks and pure-Kotlin state persistence.
 - **90% Smaller Phone APKs (ABI Splits + Compression)**
-  - Enabled `useLegacyPackaging = true` and ABI splits, cutting the recommended phone APK from `145 MB` down to **`14.23 MB`** (`arm64-v8a`) and **`13.01 MB`** (`armeabi-v7a`).
+  - Enabled `useLegacyPackaging = true` and ABI splits, cutting the recommended phone APK from `145 MB` down to **`14.24 MB`** (`arm64-v8a`) and **`13.01 MB`** (`armeabi-v7a`).
 
 ## Which APK Should I Download?
 
 | APK | Size | Best For |
 | --- | --- | --- |
-| **`PrudhviAudioFx-v1.3-arm64-v8a.apk`** | **14.23 MB** | **Recommended** — almost all modern Android phones (64-bit ARM) |
-| **`PrudhviAudioFx-v1.3-armeabi-v7a.apk`** | **13.01 MB** | Older 32-bit ARM Android phones |
-| **`PrudhviAudioFx-v1.3-universal.apk`** | **57.34 MB** | Universal build (includes `x86_64` / `x86` for emulators & Chromebooks) |
+| **`PrudhviAudioFx-v1.3.1-arm64-v8a.apk`** | **14.24 MB** | **Recommended** — almost all modern Android phones (64-bit ARM) |
+| **`PrudhviAudioFx-v1.3.1-armeabi-v7a.apk`** | **13.01 MB** | Older 32-bit ARM Android phones |
+| **`PrudhviAudioFx-v1.3.1-universal.apk`** | **57.34 MB** | Universal build (includes `x86_64` / `x86` for emulators & Chromebooks) |
 
-Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, and `v1.2` (same signing certificate).
+Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, `v1.2`, and `v1.3.0` (same signing certificate).
 
 ## Sound Modes (14 Presets)
 
@@ -99,18 +101,19 @@ Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, and `v1.2` (sam
 - `RECORD_AUDIO` — Requested only when enabling System Capture (Android 10+).
 - `INTERNET` — Used only if you tap **AI Separate** or enable **Live AI** to download the optional `66.8 MB` UVR-MDX-NET model once.
 
-> **Notes:**
-> - **DRM apps:** Apps using `ALLOW_CAPTURE_BY_NONE` may block System Capture for Slowed/Pitch/8D/Audio Focus; native EQ, Bass, Loudness, 3D, and `PresetReverb` still run via Session `0` / app sessions.
+> **Honest Android Platform Notes:**
+> - **DRM apps:** Third-party streaming apps that set `ALLOW_CAPTURE_BY_NONE` cannot be captured by any non-system Android app for Slowed/Pitch/8D/Audio Focus; native EQ, Bass, Loudness, 3D, and `PresetReverb` still run via Session `0` / app sessions.
 > - **Live AI (`OFF` by default):** Live AI uses a `~11s` studio buffer and higher CPU/battery. Leave it off for instant low-latency STFT focus, or use **Studio Player → AI Separate** for highest offline stem quality.
-> - **Physical device benchmarking:** Emulator smoke tests verified cold launch, upgrades, WAV export, and Monkey stability, while real-device ONNX inference speed/thermal load and DRM app capture vary by phone hardware.
+> - **Optional AI model:** The `66.8 MB` UVR-MDX-NET model is downloaded on demand to keep the phone APK around `14 MB`.
+> - **Physical device benchmarking:** Emulator tests verified launch, upgrades, WAV export, and Monkey stress stability, while real-device ONNX inference speed/thermal load and DRM app capture vary by physical phone hardware.
 
-## Verification (v1.3)
+## Verification (v1.3.1)
 
-- `:app:testDebugUnitTest` — **22 passed, 0 failed, 0 skipped** (STFT separation, odd/`NaN`/extreme-SR stress, 0-sample resampler drift, ring-buffer wraparound, `fft6144` exact bin & roundtrip, STFT/iSTFT chunk roundtrip, live AI silence/fallback, WAV header/output, watchdog crash-loop recovery)
-- `:app:lintDebug` — **0 errors, 0 fatal, 0 code warnings** (4 newer-version hints only)
-- `:app:assembleRelease` — **Succeeded** (R8 optimization + explicit keep rules + ABI splits)
+- `:app:testDebugUnitTest` — **22 passed, 0 failed, 0 skipped** (STFT separation, odd/`NaN`/extreme-SR stress, 0-sample resampler drift, ring-buffer wraparound, `fft6144` exact bin & roundtrip, STFT/iSTFT chunk roundtrip, 7s RMS silence fast-path + fallback, WAV header/output, watchdog crash-loop recovery)
+- `:app:lintDebug` — **0 errors, 0 fatal** (6 non-blocking warnings: 4 newer-version hints + 2 `UsableSpace` hints)
+- `:app:assembleRelease` — **Succeeded** (R8 optimization + explicit keep rules + ABI splits; `TelemetryInitializer` confirmed absent from merged manifests)
 - `apksigner verify` — **v2 = true, v3 = true** on all 3 signed APKs
-- Live Emulator Smoke Test (**Android 17 / API 37**, signed R8 release APK): `2.6s` cold launch, seamless upgrade install, `Modes`/`Studio`/`System` verification, `Demo Loop` live playback, `Audio Focus` (`Instr.`), atomic `MediaStore` WAV export (`1.6M`, clean filename), and **250-event Monkey stress test** — **0 crashes, 0 ANRs, 0 `PrudhviAudioFx:E` errors**
+- Live Emulator Smoke Test (**Android 17 / API 37**, signed R8 release APK): `2.05s` launch, seamless upgrade install, **300-event Monkey stress test** — **0 crashes, 0 ANRs, 0 `ORTTelemetry`, 0 `UnsatisfiedLinkError`, 0 `*:E` logs**
 
 ## Building from Source
 
@@ -119,7 +122,7 @@ Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, and `v1.2` (sam
 ```
 
 - Requires Android Studio / JDK 11+ and Android SDK API 37 (`minSdk = 24`, `targetSdk = 37`).
-- For Google Play publishing, sign the release APK/AAB with a dedicated private release keystore.
+- Note: GitHub releases are currently signed with a consistent local dev keystore for seamless in-place upgrades; for Google Play publishing, sign with a dedicated private release keystore.
 
 ---
 

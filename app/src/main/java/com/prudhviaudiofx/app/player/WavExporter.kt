@@ -53,6 +53,14 @@ object WavExporter {
             val preset = state.selectedPreset.replace(Regex("""[^A-Za-z0-9]"""), "")
             val fileName = "${cleanTitle}_${preset}_${suffix}_${System.currentTimeMillis() / 1000}.wav"
 
+            val neededBytes = totalFrames.toLong() * 4L + 4L * 1024L * 1024L
+            val checkDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+            val freeBytes = runCatching { checkDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+            if (freeBytes < neededBytes) {
+                val needMb = (neededBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                throw IllegalStateException("Low storage space — need at least ~${needMb} MB free to export WAV")
+            }
+
             val rendered = renderPcm16(pcmStereo, safeSr, state, onProgress)
             val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 writeMediaStoreWav(context, fileName, safeSr, rendered)

@@ -274,14 +274,17 @@ class OmniFxV13Test {
         )
         sep.start()
         try {
-            val zeros = FloatArray(1024 * 2)
-            val usedOnSilence = sep.processStereoFloatsInPlace(zeros, 1024, 48000, AudioFocus.INSTRUMENTS_ONLY)
-            assertFalse("Silence fast-path must skip AI and return false", usedOnSilence)
-            assertEquals("Inference must not be invoked on silence", 0, calls)
+            // Feed 7 full seconds of pure silence (> 5.92s MDX chunk) — fast-path must keep inference calls == 0
+            val zeros = FloatArray(4096 * 2)
+            repeat(85) {
+                val usedOnSilence = sep.processStereoFloatsInPlace(zeros, 4096, 48000, AudioFocus.INSTRUMENTS_ONLY)
+                assertFalse("Silence fast-path must skip AI and return false", usedOnSilence)
+            }
+            assertEquals("Inference must not be invoked on 7s of pure silence", 0, calls)
 
             // Verify 2.0s silence flush clears state safely without throwing
             repeat(120) { sep.onInputSilence(0.025) }
-            assertEquals("ai_buffering", sep.statusTag)
+            assertEquals("idle", sep.statusTag)
         } finally {
             sep.shutdown()
         }

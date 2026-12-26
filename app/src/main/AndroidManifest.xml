@@ -54,6 +54,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Remove ONNX Runtime's auto-merged telemetry ContentProvider: avoids startup UnsatisfiedLinkError warning & disables unwanted telemetry -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
     </application>
 
 </manifest>

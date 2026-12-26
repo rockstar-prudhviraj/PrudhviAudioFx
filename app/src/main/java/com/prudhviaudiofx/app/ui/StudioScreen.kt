@@ -165,7 +165,7 @@ fun StudioScreen(
     onCancelSleepTimer: () -> Unit,
     initialTab: Int = 0,
     systemCaptureSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
-    appVersion: String = "1.3",
+    appVersion: String = "1.3.1",
     playerState: StudioPlayerUiState = StudioPlayerUiState(),
     liveAiStatus: String = "",
     safeModeRecovered: Boolean = false,

@@ -35,6 +35,7 @@ object CrashWatchdog {
     const val SAFE_MODE_WINDOW_MS = 15_000L
 
     private val installed = AtomicBoolean(false)
+    private val handlingCrash = AtomicBoolean(false)
     private val cleanupHooks = CopyOnWriteArrayList<() -> Unit>()
 
     @Volatile
@@ -53,9 +54,11 @@ object CrashWatchdog {
         if (installed.compareAndSet(false, true)) {
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                runCatching {
-                    recordCrash(ctx, thread.name, throwable)
-                    runCleanupHooksSafely()
+                if (handlingCrash.compareAndSet(false, true)) {
+                    runCatching {
+                        recordCrash(ctx, thread.name, throwable)
+                        runCleanupHooksSafely()
+                    }
                 }
                 previousHandler?.uncaughtException(thread, throwable)
             }

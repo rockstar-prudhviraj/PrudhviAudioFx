@@ -1,6 +1,8 @@
 package com.prudhviaudiofx.app.ai
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.prudhviaudiofx.app.dsp.StereoRingBuffer
@@ -249,9 +251,41 @@ class LiveAiSeparator(
             return false
         }
 
-        start()
         val inFrames = frameCount.coerceIn(0, stereoFloats.size / 2)
         if (inFrames <= 0) return false
+
+        // Thermal protection (Android 10+): keep phone cool & avoid OS throttling
+        val ctx = contextProvider?.invoke()
+        if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val thermal = runCatching {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+            }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+            if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+                backoffUntilMs = nowMs + 20_000L
+                reset(deactivate = false)
+                emitStatus("ai_thermal", "Device warm — switched to cool STFT focus")
+                return false
+            }
+        }
+
+        // True RMS silence fast-path: skip pushing/inferring silence when idle
+        var sumSq = 0.0
+        val totalElems = inFrames * 2
+        for (i in 0 until totalElems) {
+            val v = finiteClamp(stereoFloats[i]).toDouble()
+            sumSq += v * v
+        }
+        val rms = sqrt(sumSq / totalElems.coerceAtLeast(1))
+        if (rms < SILENCE_RMS_THRESH) {
+            val wasIdle = synchronized(lock) { !wasUsingAi && instRing.sizeFrames == 0 }
+            if (wasIdle) {
+                onInputSilence(inFrames.toDouble() / sampleRate.coerceAtLeast(1).toDouble())
+                return false
+            }
+        }
+
+        start()
 
         val in44k: FloatArray
         val inst44k: FloatArray?
