@@ -1,4 +1,5 @@
 # Keep Android entry points and BroadcastReceiver explicitly safe under R8.
+-keep public class com.prudhviaudiofx.app.OmniApplication { *; }
 -keep public class com.prudhviaudiofx.app.MainActivity { *; }
 -keep public class com.prudhviaudiofx.app.service.OmniFxService { *; }
 -keep public class com.prudhviaudiofx.app.dsp.ExternalSessionReceiver { *; }
@@ -8,3 +9,7 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Keep ONNX Runtime JNI classes & native bridge intact under R8.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

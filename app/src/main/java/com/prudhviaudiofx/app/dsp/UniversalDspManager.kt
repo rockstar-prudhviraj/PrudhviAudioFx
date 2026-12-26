@@ -21,6 +21,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
+import com.prudhviaudiofx.app.ai.LiveAiSeparator
+import com.prudhviaudiofx.app.model.AudioFocus
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
@@ -53,6 +55,7 @@ class UniversalDspManager(
         error: String?,
     ) -> Unit = { _, _, _ -> },
     private val onSleepRemainingChanged: (Int) -> Unit = {},
+    private val liveAiSeparator: LiveAiSeparator? = null,
 ) {
     private data class SessionEffects(
         val equalizer: Equalizer?,
@@ -528,6 +531,9 @@ class UniversalDspManager(
 
                         if (!hasSignal) {
                             silentBuffers++
+                            // Flush stale Live AI buffers after 2.0s of silence (no ghost playback on pause/track change)
+                            val chunkSec = (read / 2).toDouble() / sampleRate.toDouble()
+                            liveAiSeparator?.onInputSilence(chunkSec)
                             if ((silentBuffers > 60) && !reportedBlocked) {
                                 reportedBlocked = true
                                 onCaptureStatusChanged(true, true, null)
@@ -542,7 +548,24 @@ class UniversalDspManager(
                         }
 
                         val snapshot = currentState
-                        processor.processInPlace(shortBuf, read, snapshot)
+                        val aiHandled = if (snapshot.enabled && snapshot.liveAiEnabled &&
+                            snapshot.focusMode != AudioFocus.FULL && liveAiSeparator != null
+                        ) {
+                            liveAiSeparator.processInterleavedShortsInPlace(
+                                samples = shortBuf,
+                                length = read,
+                                sampleRate = sampleRate,
+                                focusMode = snapshot.focusMode,
+                            )
+                        } else {
+                            false
+                        }
+                        processor.processInPlace(
+                            samples = shortBuf,
+                            length = read,
+                            state = snapshot,
+                            applyFocusStft = !aiHandled,
+                        )
                         phase = applySpatialMathInPlace(
                             samples = shortBuf,
                             length = read,
@@ -568,6 +591,7 @@ class UniversalDspManager(
                 runCatching { record?.release() }
                 runCatching { track?.stop() }
                 runCatching { track?.release() }
+                liveAiSeparator?.reset(deactivate = true)
 
                 val shouldReset = synchronized(captureLock) {
                     if (mediaProjection === projection) {
@@ -713,6 +737,7 @@ class UniversalDspManager(
     class CaptureFxProcessor(sampleRate: Int = 44100) {
         private val safeSampleRate = sampleRate.coerceIn(8000, 192000)
         private val srScale = safeSampleRate / 44100f
+        private val focusStft = AudioFocusStft(safeSampleRate)
 
         // Pitch-shifter ring buffer (power of 2 for fast masking)
         private val grainSize = 4096
@@ -734,9 +759,37 @@ class UniversalDspManager(
         private val dampStoreL = FloatArray(4)
         private val dampStoreR = FloatArray(4)
 
-        fun processInPlace(samples: ShortArray, length: Int, state: OmniFxState) {
+        fun reset() {
+            focusStft.reset()
+            pitchBufL.fill(0f)
+            pitchBufR.fill(0f)
+            pitchWriteIdx = 0
+            pitchPhase = 0.0
+            for (c in 0 until 4) {
+                combL[c].fill(0f)
+                combR[c].fill(0f)
+                combIdxL[c] = 0
+                combIdxR[c] = 0
+                dampStoreL[c] = 0f
+                dampStoreR[c] = 0f
+            }
+        }
+
+        fun processInPlace(
+            samples: ShortArray,
+            length: Int,
+            state: OmniFxState,
+            applyFocusStft: Boolean = true,
+        ) {
             if (!state.enabled || (length < 2)) return
             val safeLen = length.coerceAtMost(samples.size)
+
+            // 0) Audio Focus: real-time 2048-pt Hann 75%-overlap STFT runs FIRST (skipped when AI stem active)
+            if (applyFocusStft && state.focusMode != AudioFocus.FULL) {
+                focusStft.processInterleavedShortsInPlace(samples, safeLen, state.focusMode)
+            } else {
+                focusStft.processInterleavedShortsInPlace(samples, 0, AudioFocus.FULL)
+            }
 
             val speed = OmniFxState.finiteOrDefault(state.playbackSpeed, 1.0f).coerceIn(0.65f, 1.35f)
             val pitchActive = abs(speed - 1.0f) >= 0.01f

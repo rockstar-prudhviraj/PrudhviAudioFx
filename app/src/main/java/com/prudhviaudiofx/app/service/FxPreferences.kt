@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
 import com.prudhviaudiofx.app.model.AppTheme
+import com.prudhviaudiofx.app.model.AudioFocus
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
 import com.prudhviaudiofx.app.model.ReverbMode
@@ -27,6 +28,8 @@ object FxPreferences {
     private const val KEY_PLAYBACK_SPEED = "playback_speed"
     private const val KEY_THEME = "theme"
     private const val KEY_ROUTING_MODE = "routing_mode"
+    private const val KEY_FOCUS_MODE = "focus_mode"
+    private const val KEY_LIVE_AI = "live_ai_enabled"
 
     fun load(context: Context): OmniFxState {
         return runCatching {
@@ -34,6 +37,7 @@ object FxPreferences {
             val themeName = prefs.safeString(KEY_THEME, AppTheme.PURPLE.name)
             val routingName = prefs.safeString(KEY_ROUTING_MODE, FxRoutingMode.GLOBAL_MIX.name)
             val reverbName = prefs.safeString(KEY_REVERB_MODE, ReverbMode.OFF.name)
+            val focusName = prefs.safeString(KEY_FOCUS_MODE, AudioFocus.FULL.name)
 
             OmniFxState(
                 enabled = prefs.safeBoolean(KEY_ENABLED, true),
@@ -51,6 +55,8 @@ object FxPreferences {
                 theme = AppTheme.entries.firstOrNull { it.name == themeName } ?: AppTheme.PURPLE,
                 routingMode = FxRoutingMode.entries.firstOrNull { it.name == routingName }
                     ?: FxRoutingMode.GLOBAL_MIX,
+                focusMode = AudioFocus.entries.firstOrNull { it.name == focusName } ?: AudioFocus.FULL,
+                liveAiEnabled = prefs.safeBoolean(KEY_LIVE_AI, false),
             ).sanitized()
         }.onFailure { error ->
             Log.w(TAG, "Failed to load preferences, using defaults: ${error.message}")
@@ -75,6 +81,8 @@ object FxPreferences {
                 putFloat(KEY_PLAYBACK_SPEED, safe.playbackSpeed)
                 putString(KEY_THEME, safe.theme.name)
                 putString(KEY_ROUTING_MODE, safe.routingMode.name)
+                putString(KEY_FOCUS_MODE, safe.focusMode.name)
+                putBoolean(KEY_LIVE_AI, safe.liveAiEnabled)
             }
         }.onFailure { error ->
             Log.w(TAG, "Failed to save preferences: ${error.message}")

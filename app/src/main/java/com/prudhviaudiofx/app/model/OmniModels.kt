@@ -46,6 +46,17 @@ enum class PresetCategory(val label: String) {
     ESSENTIALS("Essentials"),
 }
 
+enum class AudioFocus(
+    val label: String,
+    val shortLabel: String,
+    val tagline: String,
+) {
+    FULL("Full Mix", "Full", "Original stereo mix"),
+    MUSIC_ONLY("Only Music", "Music", "Softens lead vocals, widens music"),
+    INSTRUMENTS_ONLY("Only Instruments", "Instr.", "Removes center vocals (~-42 dB)"),
+    VOICE_ONLY("Only Voice", "Voice", "Isolates center vocals, cuts bass/music"),
+}
+
 data class ConnectedSession(
     val sessionId: Int,
     val packageName: String,
@@ -82,9 +93,13 @@ data class OmniFxState(
     val playbackSpeed: Float = 1.0f,
     val theme: AppTheme = AppTheme.PURPLE,
     val routingMode: FxRoutingMode = FxRoutingMode.GLOBAL_MIX,
+    val focusMode: AudioFocus = AudioFocus.FULL,
+    val liveAiEnabled: Boolean = false,
 ) {
     val needsCaptureForFullEffect: Boolean
-        get() = eightD || (abs(finiteOrDefault(playbackSpeed, 1.0f) - 1.0f) >= 0.01f)
+        get() = eightD ||
+            (abs(finiteOrDefault(playbackSpeed, 1.0f) - 1.0f) >= 0.01f) ||
+            (focusMode != AudioFocus.FULL)
 
     fun applyPreset(preset: OmniPreset): OmniFxState = copy(
         selectedPreset = preset.name,

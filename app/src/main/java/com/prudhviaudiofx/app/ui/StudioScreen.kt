@@ -38,28 +38,39 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -100,6 +111,7 @@ import androidx.compose.ui.unit.sp
 import com.prudhviaudiofx.app.R
 import com.prudhviaudiofx.app.dsp.UniversalDspManager
 import com.prudhviaudiofx.app.model.AppTheme
+import com.prudhviaudiofx.app.model.AudioFocus
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
@@ -107,6 +119,7 @@ import com.prudhviaudiofx.app.model.OmniPreset
 import com.prudhviaudiofx.app.model.OmniPresets
 import com.prudhviaudiofx.app.model.PresetCategory
 import com.prudhviaudiofx.app.model.ReverbMode
+import com.prudhviaudiofx.app.player.StudioPlayerUiState
 import com.prudhviaudiofx.app.ui.theme.LocalAccentPalette
 import com.prudhviaudiofx.app.ui.theme.PrudhviAudioFxTheme
 import com.prudhviaudiofx.app.ui.theme.StatusError
@@ -131,6 +144,7 @@ import kotlin.math.sin
 private enum class StudioTab(val label: String, val icon: ImageVector) {
     MODES("Modes", Icons.Rounded.AutoAwesome),
     MIXER("Mixer", Icons.Rounded.Tune),
+    STUDIO("Studio", Icons.Rounded.LibraryMusic),
     SPATIAL("Spatial", Icons.Rounded.SurroundSound),
     SYSTEM("System", Icons.Rounded.Hub),
 }
@@ -151,7 +165,21 @@ fun StudioScreen(
     onCancelSleepTimer: () -> Unit,
     initialTab: Int = 0,
     systemCaptureSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
-    appVersion: String = "1.2",
+    appVersion: String = "1.3",
+    playerState: StudioPlayerUiState = StudioPlayerUiState(),
+    liveAiStatus: String = "",
+    safeModeRecovered: Boolean = false,
+    hasCrashLog: Boolean = false,
+    onOpenAudioFile: () -> Unit = {},
+    onLoadDemoSynth: () -> Unit = {},
+    onTogglePlayerPlayPause: () -> Unit = {},
+    onStopPlayer: () -> Unit = {},
+    onSeekPlayer: (Float) -> Unit = {},
+    onSeparateStems: () -> Unit = {},
+    onCancelAi: () -> Unit = {},
+    onExportWav: () -> Unit = {},
+    onDismissSafeMode: () -> Unit = {},
+    onClearCrashLog: () -> Unit = {},
 ) {
     val accent = LocalAccentPalette.current
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialTab) }
@@ -221,6 +249,7 @@ fun StudioScreen(
                                 state = state,
                                 systemCaptureActive = systemCaptureActive,
                                 systemCaptureSupported = systemCaptureSupported,
+                                liveAiStatus = liveAiStatus,
                                 onUpdate = onUpdate,
                                 onToggleSystemCapture = onToggleSystemCapture,
                             )
@@ -229,8 +258,23 @@ fun StudioScreen(
                                 state = state,
                                 systemCaptureActive = systemCaptureActive,
                                 systemCaptureSupported = systemCaptureSupported,
+                                liveAiStatus = liveAiStatus,
                                 onUpdate = onUpdate,
                                 onToggleSystemCapture = onToggleSystemCapture,
+                            )
+
+                            StudioTab.STUDIO -> StudioPlayerTab(
+                                state = state,
+                                playerState = playerState,
+                                onUpdate = onUpdate,
+                                onOpenAudioFile = onOpenAudioFile,
+                                onLoadDemoSynth = onLoadDemoSynth,
+                                onTogglePlayPause = onTogglePlayerPlayPause,
+                                onStop = onStopPlayer,
+                                onSeek = onSeekPlayer,
+                                onSeparateStems = onSeparateStems,
+                                onCancelAi = onCancelAi,
+                                onExportWav = onExportWav,
                             )
 
                             StudioTab.SPATIAL -> SpatialTab(
@@ -249,9 +293,14 @@ fun StudioScreen(
                                 globalMixFailed = globalMixFailed,
                                 sleepRemainingSeconds = sleepRemainingSeconds,
                                 appVersion = appVersion,
+                                liveAiStatus = liveAiStatus,
+                                safeModeRecovered = safeModeRecovered,
+                                hasCrashLog = hasCrashLog,
                                 onUpdate = onUpdate,
                                 onStartSleepTimer = onStartSleepTimer,
                                 onCancelSleepTimer = onCancelSleepTimer,
+                                onDismissSafeMode = onDismissSafeMode,
+                                onClearCrashLog = onClearCrashLog,
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
@@ -443,6 +492,7 @@ private fun ModesTab(
     state: OmniFxState,
     systemCaptureActive: Boolean,
     systemCaptureSupported: Boolean,
+    liveAiStatus: String,
     onUpdate: (OmniFxState) -> Unit,
     onToggleSystemCapture: (Boolean) -> Unit,
 ) {
@@ -607,6 +657,17 @@ private fun ModesTab(
         }
     }
 
+    AudioFocusSelectorCard(
+        state = state,
+        systemCaptureActive = systemCaptureActive,
+        systemCaptureSupported = systemCaptureSupported,
+        liveAiStatus = liveAiStatus,
+        aiReady = false,
+        showCapturePrompt = true,
+        onUpdate = onUpdate,
+        onToggleSystemCapture = onToggleSystemCapture,
+    )
+
     // Category filter pills
     Row(
         modifier = Modifier
@@ -750,10 +811,22 @@ private fun MixerTab(
     state: OmniFxState,
     systemCaptureActive: Boolean,
     systemCaptureSupported: Boolean,
+    liveAiStatus: String,
     onUpdate: (OmniFxState) -> Unit,
     onToggleSystemCapture: (Boolean) -> Unit,
 ) {
     val accent = LocalAccentPalette.current
+
+    AudioFocusSelectorCard(
+        state = state,
+        systemCaptureActive = systemCaptureActive,
+        systemCaptureSupported = systemCaptureSupported,
+        liveAiStatus = liveAiStatus,
+        aiReady = false,
+        showCapturePrompt = true,
+        onUpdate = onUpdate,
+        onToggleSystemCapture = onToggleSystemCapture,
+    )
 
     // Live Frequency Response Curve Card
     StudioCard {
@@ -1190,13 +1263,52 @@ private fun SystemTab(
     globalMixFailed: Boolean,
     sleepRemainingSeconds: Int,
     appVersion: String,
+    liveAiStatus: String,
+    safeModeRecovered: Boolean,
+    hasCrashLog: Boolean,
     onUpdate: (OmniFxState) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onDismissSafeMode: () -> Unit,
+    onClearCrashLog: () -> Unit,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentPalette.current
     var sleepMinutes by rememberSaveable { mutableIntStateOf(15) }
+
+    if (safeModeRecovered) {
+        StudioCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionTitle(icon = Icons.Rounded.Shield, title = "Safe Mode Recovered")
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = StudioSurfaceElevated,
+                    border = BorderStroke(1.dp, StudioBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onDismissSafeMode() },
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StudioTextPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Text(
+                text = "A rapid crash loop was detected on the last launch. Heavy DSP flags (Audio Focus, Live AI, 8D, Speed) were reset to safe defaults so the app stays stable.",
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = StatusWarn,
+            )
+        }
+    }
 
     val appNames = remember(knownApps) {
         knownApps.map { (sessionId, packageName) ->
@@ -1415,6 +1527,80 @@ private fun SystemTab(
         }
     }
 
+    // Live AI Separation (Experimental) Card
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                SectionTitle(icon = Icons.Rounded.Psychology, title = "Live AI Stems (Experimental)")
+                Text(
+                    text = "Uses UVR-MDX-NET for live System Capture (~11 s studio buffer & higher battery use). Off = instant low-latency STFT focus.",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = StudioTextSecondary,
+                )
+            }
+            Switch(
+                checked = state.liveAiEnabled,
+                onCheckedChange = { onUpdate(state.copy(liveAiEnabled = it)) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = accent.primary,
+                    uncheckedThumbColor = StudioTextSecondary,
+                    uncheckedTrackColor = StudioSurfaceElevated,
+                ),
+            )
+        }
+        if (liveAiStatus.isNotBlank()) {
+            BannerMessage(
+                text = "Live AI: $liveAiStatus",
+                color = if (state.liveAiEnabled) StatusLive else StudioTextSecondary,
+            )
+        }
+    }
+
+    // Anti-Crash Watchdog Card
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                SectionTitle(icon = Icons.Rounded.Shield, title = "Anti-Crash Watchdog")
+                Text(
+                    text = if (hasCrashLog) {
+                        "Protected • Previous crash report saved"
+                    } else {
+                        "Protected • Safe Mode recovery active"
+                    },
+                    fontSize = 11.sp,
+                    color = if (hasCrashLog) StatusWarn else StatusLive,
+                )
+            }
+            if (hasCrashLog) {
+                OutlinedButton(
+                    onClick = onClearCrashLog,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, StudioBorderStrong),
+                ) {
+                    Text(text = "Clear Log", fontSize = 11.sp, color = StudioTextPrimary)
+                }
+            }
+        }
+    }
+
     Text(
         text = "PrudhviAudioFx v$appVersion • Universal Audio Engine • Android 7.0+ (API 24)",
         fontSize = 11.sp,
@@ -1423,6 +1609,425 @@ private fun SystemTab(
             .fillMaxWidth()
             .padding(top = 2.dp),
     )
+}
+
+@Composable
+private fun AudioFocusSelectorCard(
+    state: OmniFxState,
+    systemCaptureActive: Boolean,
+    systemCaptureSupported: Boolean,
+    liveAiStatus: String,
+    aiReady: Boolean,
+    showCapturePrompt: Boolean,
+    onUpdate: (OmniFxState) -> Unit,
+    onToggleSystemCapture: (Boolean) -> Unit,
+) {
+    val accent = LocalAccentPalette.current
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(icon = Icons.Rounded.GraphicEq, title = "Audio Focus")
+            Text(
+                text = when {
+                    aiReady -> "AI Stems Ready"
+                    state.focusMode != AudioFocus.FULL && state.liveAiEnabled -> "Live AI"
+                    state.focusMode != AudioFocus.FULL -> "Studio STFT"
+                    else -> "Bypass"
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (aiReady || state.focusMode != AudioFocus.FULL) StatusLive else StudioTextSecondary,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AudioFocus.entries.forEach { focus ->
+                val selected = state.focusMode == focus
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) accent.container else StudioSurfaceElevated,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) accent.primary else StudioBorder,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onUpdate(state.copy(focusMode = focus)) },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                    ) {
+                        Text(
+                            text = focus.shortLabel,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) accent.onDarkText else StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = state.focusMode.tagline,
+            fontSize = 11.sp,
+            color = StudioTextSecondary,
+        )
+
+        if (showCapturePrompt && state.focusMode != AudioFocus.FULL && !systemCaptureActive && systemCaptureSupported) {
+            OutlinedButton(
+                onClick = { onToggleSystemCapture(true) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, accent.primary),
+            ) {
+                Text(
+                    text = "Enable System Capture for Other Apps",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent.onDarkText,
+                )
+            }
+        }
+        if (showCapturePrompt && state.focusMode != AudioFocus.FULL && state.liveAiEnabled && liveAiStatus.isNotBlank()) {
+            Text(
+                text = liveAiStatus,
+                fontSize = 11.sp,
+                color = StatusLive,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioPlayerTab(
+    state: OmniFxState,
+    playerState: StudioPlayerUiState,
+    onUpdate: (OmniFxState) -> Unit,
+    onOpenAudioFile: () -> Unit,
+    onLoadDemoSynth: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onStop: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onSeparateStems: () -> Unit,
+    onCancelAi: () -> Unit,
+    onExportWav: () -> Unit,
+) {
+    val accent = LocalAccentPalette.current
+
+    // Track Source & Transport Card
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(icon = Icons.Rounded.LibraryMusic, title = "Studio Player")
+            Text(
+                text = if (playerState.hasTrack) {
+                    "${playerState.sampleRate / 1000} kHz"
+                } else {
+                    "Zero-echo"
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (playerState.hasTrack) StatusLive else StudioTextSecondary,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = onOpenAudioFile,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+            ) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Open File", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = onLoadDemoSynth,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, StudioBorderStrong),
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Demo Loop", color = StudioTextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+
+        if (playerState.isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp)),
+                color = accent.primary,
+                trackColor = StudioSurfaceElevated,
+            )
+        }
+
+        if (playerState.hasTrack) {
+            Text(
+                text = playerState.trackTitle.ifBlank { "Loaded track" },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = StudioTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            val dur = playerState.durationSec.coerceAtLeast(0.1f)
+            Slider(
+                value = playerState.positionSec.coerceIn(0f, dur),
+                onValueChange = onSeek,
+                valueRange = 0f..dur,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.primary,
+                    activeTrackColor = accent.primary,
+                    inactiveTrackColor = StudioSurfaceElevated,
+                ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatClock(playerState.positionSec),
+                    fontSize = 11.sp,
+                    color = StudioTextSecondary,
+                )
+                Text(
+                    text = formatClock(playerState.durationSec),
+                    fontSize = 11.sp,
+                    color = StudioTextSecondary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                ) {
+                    Icon(
+                        imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (playerState.isPlaying) "Pause" else "Play",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onStop,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, StudioBorderStrong),
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = "Stop", tint = StudioTextPrimary, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = "Stop", color = StudioTextPrimary)
+                }
+            }
+        } else if (!playerState.isLoading) {
+            Text(
+                text = "Load any MP3, WAV, FLAC, M4A, or OGG file—or tap Demo Loop to audition Audio Focus, Slowed + Reverb, 8D, AI stems, and WAV export with zero echo.",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = StudioTextSecondary,
+            )
+        }
+
+        playerState.statusMessage?.let { msg ->
+            BannerMessage(
+                text = msg,
+                color = if (msg.startsWith("Saved") || msg.contains("ready", ignoreCase = true)) {
+                    StatusLive
+                } else if (msg.contains("failed", ignoreCase = true) || msg.contains("Could not", ignoreCase = true)) {
+                    StatusError
+                } else {
+                    accent.onDarkText
+                },
+            )
+        }
+    }
+
+    // Audio Focus selector (switches stems at 0 ms once AI stems are ready!)
+    AudioFocusSelectorCard(
+        state = state,
+        systemCaptureActive = true,
+        systemCaptureSupported = true,
+        liveAiStatus = "",
+        aiReady = playerState.aiReady,
+        showCapturePrompt = false,
+        onUpdate = onUpdate,
+        onToggleSystemCapture = {},
+    )
+
+    // AI Stem Separation Card
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(icon = Icons.Rounded.AutoFixHigh, title = "On-Device AI Stems")
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (playerState.aiReady || playerState.modelDownloaded) {
+                    StatusLive.copy(alpha = 0.16f)
+                } else {
+                    StudioSurfaceElevated
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (playerState.aiReady || playerState.modelDownloaded) StatusLive else StudioBorder,
+                ),
+            ) {
+                Text(
+                    text = when {
+                        playerState.aiReady -> "Stems Ready"
+                        playerState.modelDownloaded -> "Model Ready"
+                        else -> "66 MB 1x DL"
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (playerState.aiReady || playerState.modelDownloaded) StatusLive else StudioTextSecondary,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+            }
+        }
+
+        Text(
+            text = "Separates your track offline with UVR-MDX-NET so Music / Instruments / Voice switch instantaneously at 0 ms with studio clarity.",
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            color = StudioTextSecondary,
+        )
+
+        if (playerState.aiRunning) {
+            LinearProgressIndicator(
+                progress = { (playerState.aiProgress / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp)),
+                color = accent.primary,
+                trackColor = StudioSurfaceElevated,
+            )
+            Text(
+                text = "${playerState.aiProgress}% • ${playerState.aiStatus.ifBlank { "Separating..." }}",
+                fontSize = 11.sp,
+                color = accent.onDarkText,
+            )
+            OutlinedButton(
+                onClick = onCancelAi,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, StatusError),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, tint = StatusError, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Cancel AI Separation", color = StatusError)
+            }
+        } else {
+            Button(
+                onClick = onSeparateStems,
+                enabled = playerState.hasTrack && !playerState.isExporting,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+            ) {
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (playerState.aiReady) "Re-run AI Separation" else "AI Separate Track",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    // Export Processed WAV Card
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(icon = Icons.Rounded.Download, title = "Export Processed WAV")
+            if (playerState.isExporting) {
+                Text(
+                    text = "${playerState.exportProgress}%",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent.onDarkText,
+                )
+            }
+        }
+
+        Text(
+            text = "Renders the active FX chain (Audio Focus / AI stem, Slowed / Nightcore, Reverb, 8D) atomically to Music/PrudhviAudioFx as 16-bit PCM WAV.",
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            color = StudioTextSecondary,
+        )
+
+        if (playerState.isExporting) {
+            LinearProgressIndicator(
+                progress = { (playerState.exportProgress / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp)),
+                color = StatusLive,
+                trackColor = StudioSurfaceElevated,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onExportWav,
+            enabled = playerState.hasTrack && !playerState.isExporting && !playerState.aiRunning,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, if (playerState.hasTrack) accent.primary else StudioBorder),
+        ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (playerState.isExporting) "Exporting..." else "Export WAV",
+                color = StudioTextPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+private fun formatClock(seconds: Float): String {
+    if (!seconds.isFinite() || seconds < 0f) return "0:00"
+    val total = seconds.toInt()
+    val m = total / 60
+    val s = total % 60
+    return String.format(Locale.US, "%d:%02d", m, s)
 }
 
 @Composable
@@ -1870,6 +2475,43 @@ private fun StudioMixerPreview() {
     }
 }
 
+@Preview(name = "Studio Player & AI Stems", widthDp = 412, heightDp = 915)
+@Composable
+private fun StudioPlayerPreview() {
+    val sample = OmniFxState(
+        theme = AppTheme.PURPLE,
+        focusMode = AudioFocus.INSTRUMENTS_ONLY,
+    ).applyPreset(OmniPresets.first { it.name == "Slowed + Reverb" })
+    PrudhviAudioFxTheme(appTheme = sample.theme) {
+        StudioScreen(
+            state = sample,
+            attachedSessions = listOf(0),
+            knownApps = emptyList(),
+            globalMixFailed = false,
+            systemCaptureActive = true,
+            captureBlocked = false,
+            captureError = null,
+            sleepRemainingSeconds = 0,
+            onUpdate = {},
+            onToggleSystemCapture = {},
+            onStartSleepTimer = {},
+            onCancelSleepTimer = {},
+            initialTab = 2,
+            systemCaptureSupported = true,
+            playerState = StudioPlayerUiState(
+                trackTitle = "PrudhviAudioFx Demo Synth",
+                hasTrack = true,
+                isPlaying = true,
+                positionSec = 6.2f,
+                durationSec = 16.0f,
+                sampleRate = 44100,
+                modelDownloaded = true,
+                aiReady = true,
+            ),
+        )
+    }
+}
+
 @Preview(name = "Spatial — 8D Radar", widthDp = 412, heightDp = 915)
 @Composable
 private fun StudioSpatialPreview() {
@@ -1888,8 +2530,34 @@ private fun StudioSpatialPreview() {
             onToggleSystemCapture = {},
             onStartSleepTimer = {},
             onCancelSleepTimer = {},
-            initialTab = 2,
+            initialTab = 3,
             systemCaptureSupported = true,
+        )
+    }
+}
+
+@Preview(name = "System — Watchdog & Live AI", widthDp = 412, heightDp = 915)
+@Composable
+private fun StudioSystemPreview() {
+    val sample = OmniFxState(theme = AppTheme.SUNSET, liveAiEnabled = false)
+    PrudhviAudioFxTheme(appTheme = sample.theme) {
+        StudioScreen(
+            state = sample,
+            attachedSessions = listOf(0),
+            knownApps = emptyList(),
+            globalMixFailed = false,
+            systemCaptureActive = false,
+            captureBlocked = false,
+            captureError = null,
+            sleepRemainingSeconds = 0,
+            onUpdate = {},
+            onToggleSystemCapture = {},
+            onStartSleepTimer = {},
+            onCancelSleepTimer = {},
+            initialTab = 4,
+            systemCaptureSupported = true,
+            safeModeRecovered = true,
+            hasCrashLog = true,
         )
     }
 }

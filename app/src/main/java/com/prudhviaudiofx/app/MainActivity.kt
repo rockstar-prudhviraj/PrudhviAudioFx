@@ -17,7 +17,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.prudhviaudiofx.app.safety.CrashWatchdog
 import com.prudhviaudiofx.app.service.OmniFxService
 import com.prudhviaudiofx.app.ui.StudioScreen
 import com.prudhviaudiofx.app.ui.theme.PrudhviAudioFxTheme
@@ -45,7 +49,7 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0).versionName
             }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.2"
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.3"
 
         setContent {
             val state by OmniFxService.stateFlow.collectAsState()
@@ -56,6 +60,21 @@ class MainActivity : ComponentActivity() {
             val captureBlocked by OmniFxService.captureBlockedFlow.collectAsState()
             val captureError by OmniFxService.captureErrorFlow.collectAsState()
             val sleepRemainingSeconds by OmniFxService.sleepRemainingSecondsFlow.collectAsState()
+            val liveAiStatus by OmniFxService.liveAiStatusFlow.collectAsState()
+            val playerState by OmniFxService.playerStateFlow.collectAsState()
+
+            var safeModeRecovered by remember {
+                mutableStateOf(CrashWatchdog.lastLaunchState.safeModeActivated)
+            }
+            var hasCrashLog by remember {
+                mutableStateOf(CrashWatchdog.hasCrashLog(applicationContext))
+            }
+
+            val audioPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                uri?.let { OmniFxService.loadAudioUri(applicationContext, it) }
+            }
 
             val notifPermission = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission(),
@@ -156,7 +175,29 @@ class MainActivity : ComponentActivity() {
                         OmniFxService.setSleepTimer(applicationContext, 0)
                     },
                     appVersion = appVersion,
-                )
+                    playerState = playerState,
+                    liveAiStatus = liveAiStatus,
+                    safeModeRecovered = safeModeRecovered,
+                    hasCrashLog = hasCrashLog,
+                    onOpenAudioFile = {
+                        runCatching { audioPickerLauncher.launch(arrayOf("audio/*")) }
+                            .onFailure { Log.w(TAG, "Unable to launch audio file picker: ${it.message}") }
+                    },
+                    onLoadDemoSynth = { OmniFxService.loadDemoSynth(applicationContext) },
+                    onTogglePlayerPlayPause = { OmniFxService.togglePlayerPlayPause() },
+                    onStopPlayer = { OmniFxService.stopPlayer() },
+                    onSeekPlayer = { sec -> OmniFxService.seekPlayer(sec) },
+                    onSeparateStems = { OmniFxService.separatePlayerStems() },
+                    onCancelAi = { OmniFxService.cancelPlayerAi() },
+                    onExportWav = { OmniFxService.exportPlayerWav() },
+                    onDismissSafeMode = {
+                        CrashWatchdog.clearSafeModeBanner()
+                        safeModeRecovered = false
+                    },
+                ) {
+                    CrashWatchdog.clearCrashLog(applicationContext)
+                    hasCrashLog = false
+                }
             }
         }
     }
@@ -164,6 +205,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         OmniFxService.ensureRunning(applicationContext)
+        OmniFxService.refreshPlayerModelStatus()
     }
 
     override fun onStop() {

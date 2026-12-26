@@ -13,6 +13,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,9 +25,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.prudhviaudiofx.app.MainActivity
 import com.prudhviaudiofx.app.R
+import com.prudhviaudiofx.app.ai.AiStemSeparator
+import com.prudhviaudiofx.app.ai.LiveAiSeparator
 import com.prudhviaudiofx.app.dsp.UniversalDspManager
+import com.prudhviaudiofx.app.model.AudioFocus
 import com.prudhviaudiofx.app.model.ConnectedSession
 import com.prudhviaudiofx.app.model.OmniFxState
+import com.prudhviaudiofx.app.player.StudioAudioPlayer
+import com.prudhviaudiofx.app.player.StudioPlayerUiState
+import com.prudhviaudiofx.app.safety.CrashWatchdog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 class OmniFxService : Service() {
@@ -45,8 +53,15 @@ class OmniFxService : Service() {
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private var localDspManager: UniversalDspManager? = null
+    private var localLiveAiSeparator: LiveAiSeparator? = null
+    private var localStudioPlayer: StudioAudioPlayer? = null
     private var projectionPromoted = false
     private var audioManager: AudioManager? = null
+    private val crashCleanupHook: () -> Unit = {
+        runCatching { localStudioPlayer?.release() }
+        runCatching { localLiveAiSeparator?.shutdown() }
+        runCatching { localDspManager?.releaseAll() }
+    }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -74,6 +89,27 @@ class OmniFxService : Service() {
             return
         }
 
+        val liveAi = LiveAiSeparator(
+            contextProvider = { applicationContext },
+            statusCallback = { _, message ->
+                _liveAiStatusFlow.value = message
+            },
+        )
+        val player = StudioAudioPlayer(
+            context = applicationContext,
+            scope = serviceScope,
+            stateProvider = { _stateFlow.value },
+        )
+        localLiveAiSeparator = liveAi
+        localStudioPlayer = player
+        _playerStateFlow.value = player.uiState.value
+        serviceScope.launch {
+            player.uiState.collect { ui ->
+                _playerStateFlow.value = ui
+            }
+        }
+        CrashWatchdog.registerCleanupHook(crashCleanupHook)
+
         val manager = UniversalDspManager(
             scope = serviceScope,
             onSleepFinished = {
@@ -95,14 +131,22 @@ class OmniFxService : Service() {
                 _captureErrorFlow.value = error
                 postNotificationUpdate()
             },
-        ) { seconds ->
-            _sleepRemainingSecondsFlow.value = seconds
-        }
+            onSleepRemainingChanged = { seconds ->
+                _sleepRemainingSecondsFlow.value = seconds
+            },
+            liveAiSeparator = liveAi,
+        )
 
         localDspManager = manager
         dspManager = manager
         activeService = this
         manager.applyState(_stateFlow.value)
+
+        // Execute any Studio Player action queued while the service was starting
+        pendingPlayerAction?.let { pending ->
+            pendingPlayerAction = null
+            pending(player)
+        }
 
         pendingAppSessions.entries.toList().forEach { (sessionId, pkg) ->
             manager.registerAppSession(sessionId, pkg)
@@ -219,6 +263,7 @@ class OmniFxService : Service() {
 
             ACTION_STOP_SERVICE -> {
                 flushPendingSave(applicationContext)
+                CrashWatchdog.clearSessionMarker(applicationContext)
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -234,9 +279,16 @@ class OmniFxService : Service() {
 
     override fun onDestroy() {
         flushPendingSave(applicationContext)
+        CrashWatchdog.unregisterCleanupHook(crashCleanupHook)
+        CrashWatchdog.clearSessionMarker(applicationContext)
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         audioManager = null
+        runCatching { localStudioPlayer?.release() }
+        localStudioPlayer = null
+        runCatching { localLiveAiSeparator?.shutdown() }
+        localLiveAiSeparator = null
+        runCatching { AiStemSeparator.releaseSession() }
         localDspManager?.releaseAll()
         if (activeService === this) {
             activeService = null
@@ -307,16 +359,17 @@ class OmniFxService : Service() {
         val state = _stateFlow.value
         val enabled = state.enabled
         val presetLabel = state.selectedPreset
+        val focusSuffix = if (state.focusMode != AudioFocus.FULL) " • ${state.focusMode.shortLabel}" else ""
         val sessions = _sessionsFlow.value
         val statusText = when {
             !enabled -> "Effects bypassed (OFF)"
-            _captureActiveFlow.value -> "$presetLabel • Capture DSP active"
+            _captureActiveFlow.value -> "$presetLabel$focusSuffix • Capture DSP active"
             sessions.contains(UniversalDspManager.GLOBAL_SESSION_ID) && (sessions.size > 1) ->
-                "$presetLabel • Global + ${sessions.size - 1} app(s)"
+                "$presetLabel$focusSuffix • Global + ${sessions.size - 1} app(s)"
             sessions.contains(UniversalDspManager.GLOBAL_SESSION_ID) ->
-                "$presetLabel • Global Mix (All Apps)"
+                "$presetLabel$focusSuffix • Global Mix (All Apps)"
             sessions.isNotEmpty() ->
-                "$presetLabel • ${sessions.size} app session(s)"
+                "$presetLabel$focusSuffix • ${sessions.size} app session(s)"
             else ->
                 "Waiting for audio session"
         }
@@ -420,6 +473,15 @@ class OmniFxService : Service() {
         private val _sleepRemainingSecondsFlow = MutableStateFlow(0)
         val sleepRemainingSecondsFlow: StateFlow<Int> = _sleepRemainingSecondsFlow.asStateFlow()
 
+        private val _liveAiStatusFlow = MutableStateFlow("")
+        val liveAiStatusFlow: StateFlow<String> = _liveAiStatusFlow.asStateFlow()
+
+        private val _playerStateFlow = MutableStateFlow(StudioPlayerUiState())
+        val playerStateFlow: StateFlow<StudioPlayerUiState> = _playerStateFlow.asStateFlow()
+
+        @Volatile
+        private var pendingPlayerAction: ((StudioAudioPlayer) -> Unit)? = null
+
         @Volatile
         private var activeService: OmniFxService? = null
 
@@ -504,7 +566,9 @@ class OmniFxService : Service() {
             val structuralChange = (previous.enabled != safe.enabled) ||
                 (previous.routingMode != safe.routingMode) ||
                 (previous.selectedPreset != safe.selectedPreset) ||
-                (previous.theme != safe.theme)
+                (previous.theme != safe.theme) ||
+                (previous.focusMode != safe.focusMode) ||
+                (previous.liveAiEnabled != safe.liveAiEnabled)
 
             scheduleSave(context, immediate = immediateSave || structuralChange)
 
@@ -521,6 +585,26 @@ class OmniFxService : Service() {
                 safeStartForegroundService(context, intent)
             }
         }
+
+        private fun withPlayer(context: Context, action: (StudioAudioPlayer) -> Unit) {
+            val player = activeService?.localStudioPlayer
+            if (player != null) {
+                action(player)
+            } else {
+                pendingPlayerAction = action
+                ensureRunning(context)
+            }
+        }
+
+        fun loadDemoSynth(context: Context) = withPlayer(context) { it.loadDemoSynth() }
+        fun loadAudioUri(context: Context, uri: Uri) = withPlayer(context) { it.loadUri(uri) }
+        fun togglePlayerPlayPause() { activeService?.localStudioPlayer?.togglePlayPause() }
+        fun stopPlayer() { activeService?.localStudioPlayer?.stop() }
+        fun seekPlayer(seconds: Float) { activeService?.localStudioPlayer?.seekTo(seconds) }
+        fun separatePlayerStems() { activeService?.localStudioPlayer?.separateWithAi() }
+        fun cancelPlayerAi() { activeService?.localStudioPlayer?.cancelAiSeparation() }
+        fun exportPlayerWav() { activeService?.localStudioPlayer?.exportWav() }
+        fun refreshPlayerModelStatus() { activeService?.localStudioPlayer?.refreshModelStatus() }
 
         fun setSleepTimer(context: Context, minutes: Int) {
             val manager = dspManager
