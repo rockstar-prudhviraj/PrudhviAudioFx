@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0).versionName
             }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.3.1"
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "1.3.2"
 
         setContent {
             val state by OmniFxService.stateFlow.collectAsState()
@@ -193,6 +193,15 @@ class MainActivity : ComponentActivity() {
                     onDismissSafeMode = {
                         CrashWatchdog.clearSafeModeBanner()
                         safeModeRecovered = false
+                    },
+                    onMinimizeApp = {
+                        runCatching { moveTaskToBack(true) }
+                            .onFailure { Log.w(TAG, "Unable to minimize task: ${it.message}") }
+                    },
+                    onExitApp = {
+                        OmniFxService.stopAndExit(applicationContext)
+                        runCatching { finishAndRemoveTask() }
+                            .onFailure { finish() }
                     },
                 ) {
                     CrashWatchdog.clearCrashLog(applicationContext)

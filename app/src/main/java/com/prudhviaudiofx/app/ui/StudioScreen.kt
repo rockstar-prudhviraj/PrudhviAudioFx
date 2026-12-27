@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,11 +33,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bedtime
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Speaker
@@ -119,6 +123,7 @@ import com.prudhviaudiofx.app.model.OmniPreset
 import com.prudhviaudiofx.app.model.OmniPresets
 import com.prudhviaudiofx.app.model.PresetCategory
 import com.prudhviaudiofx.app.model.ReverbMode
+import com.prudhviaudiofx.app.model.WindowScale
 import com.prudhviaudiofx.app.player.StudioPlayerUiState
 import com.prudhviaudiofx.app.ui.theme.LocalAccentPalette
 import com.prudhviaudiofx.app.ui.theme.PrudhviAudioFxTheme
@@ -165,7 +170,7 @@ fun StudioScreen(
     onCancelSleepTimer: () -> Unit,
     initialTab: Int = 0,
     systemCaptureSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
-    appVersion: String = "1.3.1",
+    appVersion: String = "1.3.2",
     playerState: StudioPlayerUiState = StudioPlayerUiState(),
     liveAiStatus: String = "",
     safeModeRecovered: Boolean = false,
@@ -179,6 +184,8 @@ fun StudioScreen(
     onCancelAi: () -> Unit = {},
     onExportWav: () -> Unit = {},
     onDismissSafeMode: () -> Unit = {},
+    onMinimizeApp: () -> Unit = {},
+    onExitApp: () -> Unit = {},
     onClearCrashLog: () -> Unit = {},
 ) {
     val accent = LocalAccentPalette.current
@@ -192,7 +199,13 @@ fun StudioScreen(
         label = "ambientGlow",
     )
 
-    Box(
+    val nextWindowScale: () -> Unit = {
+        val entries = WindowScale.entries
+        val next = entries[(state.windowScale.ordinal + 1) % entries.size]
+        onUpdate(state.copy(windowScale = next))
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioBg)
@@ -204,46 +217,78 @@ fun StudioScreen(
                 ),
             ),
     ) {
+        val isWideWindow = maxWidth >= 600.dp
+        val contentPaddingH = when (state.windowScale) {
+            WindowScale.COMPACT -> if (isWideWindow) 18.dp else 10.dp
+            WindowScale.STANDARD -> if (isWideWindow) 24.dp else 16.dp
+            WindowScale.EXPANDED -> if (isWideWindow) 32.dp else 20.dp
+        }
+        val sectionGap = when (state.windowScale) {
+            WindowScale.COMPACT -> 10.dp
+            WindowScale.STANDARD -> 14.dp
+            WindowScale.EXPANDED -> 18.dp
+        }
+        val maxContentWidth = when (state.windowScale) {
+            WindowScale.COMPACT -> 760.dp
+            WindowScale.STANDARD -> 920.dp
+            WindowScale.EXPANDED -> 1120.dp
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
             bottomBar = {
-                StudioBottomBar(
-                    selectedTab = selectedTab,
-                    onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
-                )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    StudioBottomBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
+                        modifier = Modifier.widthIn(max = maxContentWidth),
+                    )
+                }
             },
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                StudioHeader(
-                    state = state,
-                    globalMixAttached = globalMixAttached,
-                    attachedCount = attachedSessions.size,
-                    systemCaptureActive = systemCaptureActive,
-                    onToggleEnabled = { onUpdate(state.copy(enabled = !state.enabled)) },
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = maxContentWidth),
+                ) {
+                    StudioHeader(
+                        state = state,
+                        globalMixAttached = globalMixAttached,
+                        attachedCount = attachedSessions.size,
+                        systemCaptureActive = systemCaptureActive,
+                        onToggleEnabled = { onUpdate(state.copy(enabled = !state.enabled)) },
+                        onMinimize = onMinimizeApp,
+                        onCycleResize = nextWindowScale,
+                        onCloseExit = onExitApp,
+                    )
 
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
-                    },
-                    label = "tabContent",
-                    modifier = Modifier.weight(1f),
-                ) { tab ->
-                    val scrollState = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scrollState)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
+                        },
+                        label = "tabContent",
+                        modifier = Modifier.weight(1f),
+                    ) { tab ->
+                        val scrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = contentPaddingH, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(sectionGap),
+                        ) {
                         when (tab) {
                             StudioTab.MODES -> ModesTab(
                                 state = state,
@@ -300,11 +345,14 @@ fun StudioScreen(
                                 onStartSleepTimer = onStartSleepTimer,
                                 onCancelSleepTimer = onCancelSleepTimer,
                                 onDismissSafeMode = onDismissSafeMode,
+                                onMinimizeApp = onMinimizeApp,
+                                onExitApp = onExitApp,
                                 onClearCrashLog = onClearCrashLog,
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                     }
+                }
                 }
             }
         }
@@ -318,6 +366,9 @@ private fun StudioHeader(
     attachedCount: Int,
     systemCaptureActive: Boolean,
     onToggleEnabled: () -> Unit,
+    onMinimize: () -> Unit,
+    onCycleResize: () -> Unit,
+    onCloseExit: () -> Unit,
 ) {
     val accent = LocalAccentPalette.current
     val statusColor = when {
@@ -337,18 +388,21 @@ private fun StudioHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             Brush.linearGradient(
@@ -361,14 +415,16 @@ private fun StudioHeader(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = StudioTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -384,40 +440,90 @@ private fun StudioHeader(
                 )
                 Text(
                     text = statusLabel,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.6.sp,
                     color = statusColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // Tactile glowing master power toggle
-        val powerBg = if (state.enabled) {
-            Brush.linearGradient(listOf(accent.primary, accent.secondary))
-        } else {
-            Brush.linearGradient(listOf(StudioSurfaceElevated, StudioSurfaceElevated))
-        }
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(powerBg)
-                .border(
-                    width = 1.dp,
-                    color = if (state.enabled) Color.White.copy(alpha = 0.35f) else StudioBorderStrong,
-                    shape = CircleShape,
-                )
-                .clickable(onClick = onToggleEnabled),
-            contentAlignment = Alignment.Center,
+        // Compact Window Controls: Minimize, Resize Layout, Close/Exit
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PowerSettingsNew,
-                contentDescription = if (state.enabled) "Disable Audio FX" else "Enable Audio FX",
-                tint = if (state.enabled) Color.White else StudioTextSecondary,
-                modifier = Modifier.size(24.dp),
+            WindowHeaderIconButton(
+                icon = Icons.Rounded.Remove,
+                description = "Minimize app to background",
+                tint = StudioTextSecondary,
+                onClick = onMinimize,
             )
+            WindowHeaderIconButton(
+                icon = Icons.Rounded.AspectRatio,
+                description = "Resize layout (${state.windowScale.label})",
+                tint = accent.onDarkText,
+                onClick = onCycleResize,
+            )
+            WindowHeaderIconButton(
+                icon = Icons.Rounded.Close,
+                description = "Stop audio engine and close app",
+                tint = StatusError,
+                onClick = onCloseExit,
+            )
+            val powerBg = if (state.enabled) {
+                Brush.linearGradient(listOf(accent.primary, accent.secondary))
+            } else {
+                Brush.linearGradient(listOf(StudioSurfaceElevated, StudioSurfaceElevated))
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(powerBg)
+                    .border(
+                        width = 1.dp,
+                        color = if (state.enabled) Color.White.copy(alpha = 0.35f) else StudioBorderStrong,
+                        shape = CircleShape,
+                    )
+                    .clickable(onClick = onToggleEnabled),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = if (state.enabled) "Disable Audio FX" else "Enable Audio FX",
+                    tint = if (state.enabled) Color.White else StudioTextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun WindowHeaderIconButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(StudioSurfaceElevated.copy(alpha = 0.9f))
+            .border(1.dp, StudioBorder, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -425,10 +531,11 @@ private fun StudioHeader(
 private fun StudioBottomBar(
     selectedTab: StudioTab,
     onSelectTab: (StudioTab) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentPalette.current
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1270,6 +1377,8 @@ private fun SystemTab(
     onStartSleepTimer: (Int) -> Unit,
     onCancelSleepTimer: () -> Unit,
     onDismissSafeMode: () -> Unit,
+    onMinimizeApp: () -> Unit,
+    onExitApp: () -> Unit,
     onClearCrashLog: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1564,6 +1673,72 @@ private fun SystemTab(
                 text = "Live AI: $liveAiStatus",
                 color = if (state.liveAiEnabled) StatusLive else StudioTextSecondary,
             )
+        }
+    }
+
+    // Window Controls & Resize Card
+    StudioCard {
+        SectionTitle(icon = Icons.Rounded.AspectRatio, title = "Window & Layout Controls")
+        Text(
+            text = "Split-screen & freeform resizing supported. Choose layout density or minimize/close cleanly.",
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = StudioTextSecondary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            WindowScale.entries.forEach { ws ->
+                val selected = state.windowScale == ws
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) accent.container else StudioSurfaceElevated,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) accent.primary else StudioBorder,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onUpdate(state.copy(windowScale = ws)) },
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                        Text(
+                            text = "${ws.label} (${ws.shortLabel})",
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) accent.onDarkText else StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onMinimizeApp,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, StudioBorderStrong),
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = null, tint = StudioTextPrimary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Minimize", color = StudioTextPrimary, fontSize = 12.sp, maxLines = 1)
+            }
+            Button(
+                onClick = onExitApp,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = StatusError.copy(alpha = 0.85f)),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Stop & Close", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+            }
         }
     }
 

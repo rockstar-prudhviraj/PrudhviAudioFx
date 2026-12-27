@@ -382,4 +382,14 @@ class OmniFxV13Test {
             tmp.delete()
         }
     }
+
+    @Test
+    fun windowScale_preservedAcrossPresetApplyAndSanitize() {
+        val initial = OmniFxState(windowScale = com.prudhviaudiofx.app.model.WindowScale.COMPACT)
+        val afterPreset = initial.applyPreset(com.prudhviaudiofx.app.model.OmniPresets.first { it.name == "Slowed + Reverb" })
+        assertEquals(com.prudhviaudiofx.app.model.WindowScale.COMPACT, afterPreset.windowScale)
+
+        val expanded = afterPreset.copy(windowScale = com.prudhviaudiofx.app.model.WindowScale.EXPANDED).sanitized()
+        assertEquals(com.prudhviaudiofx.app.model.WindowScale.EXPANDED, expanded.windowScale)
+    }
 }

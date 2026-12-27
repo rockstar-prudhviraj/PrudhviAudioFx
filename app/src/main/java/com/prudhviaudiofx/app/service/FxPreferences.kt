@@ -9,6 +9,7 @@ import com.prudhviaudiofx.app.model.AudioFocus
 import com.prudhviaudiofx.app.model.FxRoutingMode
 import com.prudhviaudiofx.app.model.OmniFxState
 import com.prudhviaudiofx.app.model.ReverbMode
+import com.prudhviaudiofx.app.model.WindowScale
 
 object FxPreferences {
     private const val TAG = "PrudhviAudioFx"
@@ -30,6 +31,7 @@ object FxPreferences {
     private const val KEY_ROUTING_MODE = "routing_mode"
     private const val KEY_FOCUS_MODE = "focus_mode"
     private const val KEY_LIVE_AI = "live_ai_enabled"
+    private const val KEY_WINDOW_SCALE = "window_scale"
 
     fun load(context: Context): OmniFxState {
         return runCatching {
@@ -38,6 +40,7 @@ object FxPreferences {
             val routingName = prefs.safeString(KEY_ROUTING_MODE, FxRoutingMode.GLOBAL_MIX.name)
             val reverbName = prefs.safeString(KEY_REVERB_MODE, ReverbMode.OFF.name)
             val focusName = prefs.safeString(KEY_FOCUS_MODE, AudioFocus.FULL.name)
+            val windowScaleName = prefs.safeString(KEY_WINDOW_SCALE, WindowScale.STANDARD.name)
 
             OmniFxState(
                 enabled = prefs.safeBoolean(KEY_ENABLED, true),
@@ -57,6 +60,8 @@ object FxPreferences {
                     ?: FxRoutingMode.GLOBAL_MIX,
                 focusMode = AudioFocus.entries.firstOrNull { it.name == focusName } ?: AudioFocus.FULL,
                 liveAiEnabled = prefs.safeBoolean(KEY_LIVE_AI, false),
+                windowScale = WindowScale.entries.firstOrNull { it.name == windowScaleName }
+                    ?: WindowScale.STANDARD,
             ).sanitized()
         }.onFailure { error ->
             Log.w(TAG, "Failed to load preferences, using defaults: ${error.message}")
@@ -83,6 +88,7 @@ object FxPreferences {
                 putString(KEY_ROUTING_MODE, safe.routingMode.name)
                 putString(KEY_FOCUS_MODE, safe.focusMode.name)
                 putBoolean(KEY_LIVE_AI, safe.liveAiEnabled)
+                putString(KEY_WINDOW_SCALE, safe.windowScale.name)
             }
         }.onFailure { error ->
             Log.w(TAG, "Failed to save preferences: ${error.message}")

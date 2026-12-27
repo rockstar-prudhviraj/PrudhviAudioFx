@@ -658,5 +658,24 @@ class OmniFxService : Service() {
             }
             safeStartForegroundService(context, intent)
         }
+
+        fun stopAndExit(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            flushPendingSave(appCtx)
+            CrashWatchdog.clearSessionMarker(appCtx)
+            runCatching { dspManager?.stopSystemCapture() }
+            runCatching { activeService?.localStudioPlayer?.stop() }
+            _captureActiveFlow.value = false
+            _sleepRemainingSecondsFlow.value = 0
+            runCatching {
+                val nm = ContextCompat.getSystemService(appCtx, NotificationManager::class.java)
+                nm?.cancel(NOTIFICATION_ID)
+            }
+            runCatching {
+                appCtx.stopService(Intent(appCtx, OmniFxService::class.java))
+            }.onFailure { error ->
+                Log.w(TAG, "Unable to stop service cleanly: ${error.message}")
+            }
+        }
     }
 }

@@ -57,6 +57,15 @@ enum class AudioFocus(
     VOICE_ONLY("Only Voice", "Voice", "Isolates center vocals, cuts bass/music"),
 }
 
+enum class WindowScale(
+    val label: String,
+    val shortLabel: String,
+) {
+    COMPACT("Compact", "Small"),
+    STANDARD("Standard", "Normal"),
+    EXPANDED("Expanded", "Large"),
+}
+
 data class ConnectedSession(
     val sessionId: Int,
     val packageName: String,
@@ -95,6 +104,7 @@ data class OmniFxState(
     val routingMode: FxRoutingMode = FxRoutingMode.GLOBAL_MIX,
     val focusMode: AudioFocus = AudioFocus.FULL,
     val liveAiEnabled: Boolean = false,
+    val windowScale: WindowScale = WindowScale.STANDARD,
 ) {
     val needsCaptureForFullEffect: Boolean
         get() = eightD ||
