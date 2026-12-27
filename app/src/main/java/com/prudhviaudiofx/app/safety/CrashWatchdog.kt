@@ -198,8 +198,17 @@ object CrashWatchdog {
             }
 
             if (f.isFile && (f.length() + entry.length) > MAX_LOG_BYTES) {
-                val keep = f.readText().takeLast((MAX_LOG_BYTES / 2).toInt())
-                f.writeText("[...truncated older entries...]\n$keep$entry")
+                val keepBytes = (MAX_LOG_BYTES / 2).toInt()
+                val tail = runCatching {
+                    java.io.RandomAccessFile(f, "r").use { raf ->
+                        val start = (raf.length() - keepBytes).coerceAtLeast(0L)
+                        raf.seek(start)
+                        val buf = ByteArray((raf.length() - start).toInt())
+                        raf.readFully(buf)
+                        String(buf, Charsets.UTF_8)
+                    }
+                }.getOrDefault("")
+                f.writeText("[...truncated older entries...]\n$tail$entry")
             } else {
                 f.appendText(entry)
             }

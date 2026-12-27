@@ -4,12 +4,12 @@
 
 <p align="center">
   <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v1.3.2%20(Latest)-7C3AED?style=for-the-badge" alt="Latest Release v1.3.2" />
+    <img src="https://img.shields.io/badge/Release-v1.3.3%20(Latest)-7C3AED?style=for-the-badge" alt="Latest Release v1.3.3" />
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-059669?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.2-6366F1?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-0284C7?style=for-the-badge" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Tests-23%2F23%20Passed-22C55E?style=for-the-badge" alt="23/23 Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-24%2F24%20Passed-22C55E?style=for-the-badge" alt="24/24 Tests Passed" />
 </p>
 
 <p align="center">
@@ -18,13 +18,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/download/v1.3.2/PrudhviAudioFx-v1.3.2-arm64-v8a.apk"><strong>⬇ Download v1.3.2 (arm64-v8a • 14.24 MB, Recommended)</strong></a>
+  <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/download/v1.3.3/PrudhviAudioFx-v1.3.3-arm64-v8a.apk"><strong>⬇ Download v1.3.3 (arm64-v8a • 14.25 MB, Recommended)</strong></a>
   &nbsp;•&nbsp;
   <a href="https://github.com/rockstar-prudhviraj/PrudhviAudioFx/releases/latest">All Downloads (32-bit / Universal)</a>
   &nbsp;•&nbsp;
   <a href="#screenshots">Screenshots</a>
   &nbsp;•&nbsp;
-  <a href="#whats-new-in-v132">What's New</a>
+  <a href="#whats-new-in-v133">What's New</a>
 </p>
 
 ---
@@ -52,32 +52,31 @@
 
 ---
 
-## What's New in v1.3.2
+## What's New in v1.3.3
 
+- **Long-Term Stability & Zero-Crash Audit (6 Latent Bugs Fixed)**
+  - **Bounded `CrashWatchdog` Tail Rotation:** Replaced full-file `readText()` with a bounded `RandomAccessFile` tail read (`MAX_LOG_BYTES / 2`) so crash logging never spikes RAM even after months of uptime.
+  - **Android 14+ `MediaProjection` Foreground Demotion:** Automatically calls `startForegroundCompat(includeMediaProjection = false)` on the main handler whenever capture drops (`!active && projectionPromoted`), preventing `SecurityException` storms after OS projection revocation.
+  - **Stereo Frame-Alignment & Lock Safety (`UniversalDspManager`):** Enforced even sample counts (`read and 1.inv()`) on HAL reads so odd reads can never swap Left/Right channels, and guarded `sleepJob` with `sleepLock` across `startSleepTimer` and `releaseAll`.
+  - **Live AI Thermal IPC Throttling & Bounds (`LiveAiSeparator`):** Cached `PowerManager` and throttled `currentThermalStatus` Binder calls to every `2s` (eliminating 20–40 IPCs/sec jitter on the real-time audio thread), validated `instL`/`instR` chunk lengths, and reset stale buffers on 3-strike worker cooldown.
+  - **Hardened Decoder, ONNX Tensor & OOM Recovery:** Added null/bounds guards in `AiStemSeparator` (`as? OnnxTensor`, `remaining()`), `StudioAudioPlayer` (input/output buffer guards, `ENCODING_PCM_FLOAT` + `ENCODING_PCM_16BIT`, `MAX_DECODE_STALLS = 500`, cancel checks, `OutOfMemoryError` recovery), and idle cache trimming via `OmniApplication` `onTrimMemory(TRIM_MEMORY_BACKGROUND)` / `onLowMemory()`.
 - **Window & Layout Controls (Minimize / Resize / Close)**
-  - **Header Quick Controls:** Compact **Minimize** (`—`, sends app to background while audio FX keep running), **Resize Layout** (cycles **Compact / Standard / Expanded** density live), and **Stop & Close** (`✕`, cleanly stops the audio service, releases DSP/AI memory, removes notification, and closes the app).
-  - **Multi-Window & Freeform Resizing:** Enabled `android:resizeableActivity="true"` and `configChanges` handling so split-screen, freeform desktop windows, foldables, and tablets resize smoothly without recreating the Activity or dropping state.
-  - **Adaptive Layout (`BoxWithConstraints`):** Responsive width constraints & spacing across narrow phones, split-screen, tablets, and desktops — saved automatically across restarts.
-  - **Dedicated System Controls Card:** Full **Window & Layout Controls** card in the **System** tab.
-- **Hardened Stability & Anti-Crash Protection**
-  - **Zero Telemetry & Faster Startup:** Removed ONNX Runtime's auto-merged `ai.onnxruntime.TelemetryInitializer` ContentProvider via `tools:node="remove"`, eliminating its startup `UnsatisfiedLinkError` warning (`ORTTelemetry`) and cutting emulator launch time down to **`~1.9s`**.
-  - **Re-Entrancy-Safe Watchdog & Memory Trimming:** `AtomicBoolean` re-entrancy guard in `CrashWatchdog` + `onTrimMemory(TRIM_MEMORY_BACKGROUND)` / `onLowMemory()` hooks in `OmniApplication` to automatically release idle AI sessions under RAM pressure.
-  - **OOM, Disk-Space & Thermal Guards:** Lazy `isOrtAvailable()`, RAM headroom checks, `OutOfMemoryError` recovery, free disk-space checks before model downloads (`120 MB`) or WAV exports (`needed + 4 MB`), and Android 10+ `PowerManager` thermal throttling (`THERMAL_STATUS_SEVERE` → `20s` cooldown fallback to STFT).
-  - **True RMS Silence Fast-Path & Track-Switch Race Fix:** `LiveAiSeparator` skips buffering/inferring silence when idle, and `StudioAudioPlayer` guards against stale `aiReady` flags when switching tracks mid-separation.
+  - **Header Quick Controls:** Compact **Minimize** (`—`, keeps FX alive in background), **Resize Layout** (cycles **Compact / Standard / Expanded** density live), and **Stop & Close** (`✕`, stops service, frees DSP/AI memory, removes notification, and closes cleanly).
+  - **Multi-Window & Freeform Resizing:** `android:resizeableActivity="true"`, `configChanges`, responsive `BoxWithConstraints` layouts, and dedicated **Window & Layout Controls** card in the **System** tab.
 - **Audio Focus, AI Stems, Studio Player & Atomic WAV Export**
   - Pure Kotlin 2048-pt Hann STFT (**Full Mix / Only Music / Only Instruments / Only Voice**), on-demand `66.8 MB` UVR-MDX-NET AI model with SHA-256 verification, optional **Live AI Stems (Experimental)**, zero-echo local Studio Player + Demo Loop, and atomic 16-bit WAV export to `Music/PrudhviAudioFx`.
 - **90% Smaller Phone APKs (ABI Splits + Compression)**
-  - Recommended phone APK is just **`14.24 MB`** (`arm64-v8a`) and **`13.02 MB`** (`armeabi-v7a`).
+  - Recommended phone APK is just **`14.25 MB`** (`arm64-v8a`) and **`13.03 MB`** (`armeabi-v7a`), with ONNX `TelemetryInitializer` removed for zero telemetry and faster startup.
 
 ## Which APK Should I Download?
 
 | APK | Size | Best For |
 | --- | --- | --- |
-| **`PrudhviAudioFx-v1.3.2-arm64-v8a.apk`** | **14.24 MB** | **Recommended** — almost all modern Android phones (64-bit ARM) |
-| **`PrudhviAudioFx-v1.3.2-armeabi-v7a.apk`** | **13.02 MB** | Older 32-bit ARM Android phones |
-| **`PrudhviAudioFx-v1.3.2-universal.apk`** | **57.35 MB** | Universal build (includes `x86_64` / `x86` for emulators & Chromebooks) |
+| **`PrudhviAudioFx-v1.3.3-arm64-v8a.apk`** | **14.25 MB** | **Recommended** — almost all modern Android phones (64-bit ARM) |
+| **`PrudhviAudioFx-v1.3.3-armeabi-v7a.apk`** | **13.03 MB** | Older 32-bit ARM Android phones |
+| **`PrudhviAudioFx-v1.3.3-universal.apk`** | **57.36 MB** | Universal build (includes `x86_64` / `x86` for emulators & Chromebooks) |
 
-Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, `v1.2`, `v1.3.0`, and `v1.3.1` (same signing certificate).
+Upgrades seamlessly in-place over `PrudhviAudioFx v1.0` through `v1.3.2` (same signing certificate).
 
 ## Sound Modes (14 Presets)
 
@@ -102,13 +101,12 @@ Upgrades seamlessly in-place over `PrudhviAudioFx v1.0`, `v1.1`, `v1.2`, `v1.3.0
 > - **Optional AI model:** The `66.8 MB` UVR-MDX-NET model downloads on demand to keep the phone APK around `14 MB`.
 > - **Signing keystore:** GitHub APKs are signed with a consistent local dev keystore for seamless in-place upgrades; for Google Play publishing, sign with a dedicated private release keystore.
 
-## Verification (v1.3.2)
+## Verification (v1.3.3)
 
-- `:app:testDebugUnitTest` — **23 passed, 0 failed, 0 skipped** (incl. `WindowScale` preservation & sanitize tests)
-- `:app:lintDebug` — **0 errors, 0 fatal** (6 non-blocking warnings: 4 newer-version hints + 2 `UsableSpace` hints)
+- `:app:testDebugUnitTest` — **24 passed, 0 failed, 0 skipped** (incl. 400-buffer long-term DSP soak with extreme modes, NaN/Inf, odd lengths + `WindowScale` tests)
+- `:app:lintDebug` — **0 errors, 0 fatal**
 - `:app:assembleRelease` — **Succeeded** (R8 + ABI splits; `TelemetryInitializer` absent from merged manifests)
-- `apksigner verify` — **v2 = true, v3 = true** on all 3 signed APKs
-- Live Emulator Test (**Android 17 / API 37**, signed R8 release APK): **`1.91s` launch**, **Resize (`Standard → Expanded`) verified**, **Minimize verified** (FX service kept alive), **Window Controls card verified**, **Stop & Close verified** (service stopped cleanly), **250-event Monkey stress test** — **0 crashes, 0 ANRs, 0 `ORTTelemetry`, 0 `UnsatisfiedLinkError`, 0 `*:E` logs**
+- `apksigner verify` — **v2 = true, v3 = true** on all 3 signed APKs (same cert SHA-256 `c3937ac6...`)
 
 ## Building from Source
 

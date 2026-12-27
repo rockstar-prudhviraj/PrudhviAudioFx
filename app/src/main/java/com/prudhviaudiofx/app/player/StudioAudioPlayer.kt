@@ -98,6 +98,7 @@ class StudioAudioPlayer(
                 stems = null
                 playFrame.set(0)
             }
+            if (!isActive) return@launch
             _uiState.value = _uiState.value.copy(
                 trackTitle = "Studio Demo Loop (Synth + Vocal Sim)",
                 hasTrack = true,
@@ -124,7 +125,8 @@ class StudioAudioPlayer(
                 statusMessage = "Decoding '$title'...",
             )
             runCatching {
-                val (decoded, sr) = decodeUriToStereoFloat(uri)
+                val (decoded, sr) = decodeUriToStereoFloat(uri) { isActive }
+                if (!isActive) return@launch
                 val frames = decoded.size / 2
                 synchronized(pcmLock) {
                     pcm = decoded
@@ -299,9 +301,18 @@ class StudioAudioPlayer(
 
     fun separateWithAi() {
         if (_uiState.value.aiRunning) return
-        val (mixCopy, sr) = synchronized(pcmLock) {
-            val p = pcm ?: return
-            p.copyOf() to pcmSr
+        val (mixCopy, sr) = try {
+            synchronized(pcmLock) {
+                val p = pcm ?: return
+                p.copyOf() to pcmSr
+            }
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "Low memory for AI separation", oom)
+            _uiState.value = _uiState.value.copy(
+                aiStatus = "Low memory — close background apps before AI separation",
+                statusMessage = "Low memory for AI separation",
+            )
+            return
         }
         aiCancelFlag.set(false)
         _uiState.value = _uiState.value.copy(
@@ -367,10 +378,18 @@ class StudioAudioPlayer(
     fun exportWav() {
         if (_uiState.value.isExporting) return
         val stateSnap = stateProvider()
-        val (activePcm, effectiveFocus, sr, title) = synchronized(pcmLock) {
-            val (arr, focus) = selectActivePcmLocked(stateSnap)
-            if (arr.isEmpty()) return
-            Quad(arr.copyOf(), focus, pcmSr, _uiState.value.trackTitle.ifBlank { "PrudhviAudioFx" })
+        val (activePcm, effectiveFocus, sr, title) = try {
+            synchronized(pcmLock) {
+                val (arr, focus) = selectActivePcmLocked(stateSnap)
+                if (arr.isEmpty()) return
+                Quad(arr.copyOf(), focus, pcmSr, _uiState.value.trackTitle.ifBlank { "PrudhviAudioFx" })
+            }
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "Low memory for WAV export", oom)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Low memory — close background apps before exporting WAV",
+            )
+            return
         }
 
         _uiState.value = _uiState.value.copy(
@@ -431,6 +450,20 @@ class StudioAudioPlayer(
         }
     }
 
+    fun releaseStemsIfIdle() {
+        if (playingFlag.get() || _uiState.value.aiRunning || _uiState.value.isExporting) return
+        var dropped = false
+        synchronized(pcmLock) {
+            if (stems != null) {
+                stems = null
+                dropped = true
+            }
+        }
+        if (dropped) {
+            _uiState.value = _uiState.value.copy(aiReady = false, aiStatus = "Stems cleared to free memory")
+        }
+    }
+
     fun release() {
         cancelActiveJobs(keepExport = false)
         synchronized(pcmLock) {
@@ -445,7 +478,10 @@ class StudioAudioPlayer(
         }
     }.getOrNull()
 
-    private fun decodeUriToStereoFloat(uri: Uri): Pair<FloatArray, Int> {
+    private fun decodeUriToStereoFloat(
+        uri: Uri,
+        isStillActive: () -> Boolean = { true },
+    ): Pair<FloatArray, Int> {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -462,9 +498,15 @@ class StudioAudioPlayer(
                 }
             }
             require(audioTrack >= 0 && format != null) { "No audio track found in file" }
-            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val mime = format.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("Audio track missing MIME type")
             val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+            var pcmEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
+            }
 
             extractor.selectTrack(audioTrack)
             codec = MediaCodec.createDecoderByType(mime)
@@ -479,19 +521,26 @@ class StudioAudioPlayer(
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var stallCount = 0
 
-            while (!outputDone && totalSamples < maxSamples) {
+            while (!outputDone && totalSamples < maxSamples && isStillActive()) {
+                var madeProgress = false
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val read = extractor.readSampleData(inBuf, 0)
-                        if (read < 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val read = extractor.readSampleData(inBuf, 0)
+                            if (read < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                            madeProgress = true
                         } else {
-                            codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
-                            extractor.advance()
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, 0)
                         }
                     }
                 }
@@ -503,34 +552,57 @@ class StudioAudioPlayer(
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                         }
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
+                        madeProgress = true
                     }
                     outIdx >= 0 -> {
+                        madeProgress = true
                         val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && info.size > 0) {
+                        if (outBuf != null && info.size > 0 && info.offset >= 0 &&
+                            (info.offset + info.size) <= outBuf.capacity()
+                        ) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
                             outBuf.order(ByteOrder.LITTLE_ENDIAN)
-                            val shortCount = info.size / 2
-                            val frames = shortCount / channels
-                            val allowFrames = min(frames, (maxSamples - totalSamples) / 2)
-                            if (allowFrames > 0) {
-                                val stereo = FloatArray(allowFrames * 2)
-                                val shortBuf = outBuf.asShortBuffer()
-                                for (f in 0 until allowFrames) {
-                                    val base = f * channels
-                                    if (channels == 1) {
-                                        val v = shortBuf[base].toFloat() / 32768f
-                                        stereo[f * 2] = v
-                                        stereo[f * 2 + 1] = v
-                                    } else {
-                                        val l = shortBuf[base].toFloat() / 32768f
-                                        val r = shortBuf[base + 1].toFloat() / 32768f
-                                        stereo[f * 2] = l
-                                        stereo[f * 2 + 1] = r
+                            val ch = channels.coerceAtLeast(1)
+                            if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                val floatBuf = outBuf.asFloatBuffer()
+                                val frames = floatBuf.remaining() / ch
+                                val allowFrames = min(frames, (maxSamples - totalSamples) / 2)
+                                if (allowFrames > 0) {
+                                    val stereo = FloatArray(allowFrames * 2)
+                                    for (f in 0 until allowFrames) {
+                                        val base = f * ch
+                                        val l = floatBuf[base]
+                                        val r = if (ch == 1) l else floatBuf[base + 1]
+                                        stereo[f * 2] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
+                                        stereo[f * 2 + 1] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
                                     }
+                                    chunks.add(stereo)
+                                    totalSamples += stereo.size
                                 }
-                                chunks.add(stereo)
-                                totalSamples += stereo.size
+                            } else {
+                                val shortBuf = outBuf.asShortBuffer()
+                                val frames = shortBuf.remaining() / ch
+                                val allowFrames = min(frames, (maxSamples - totalSamples) / 2)
+                                if (allowFrames > 0) {
+                                    val stereo = FloatArray(allowFrames * 2)
+                                    for (f in 0 until allowFrames) {
+                                        val base = f * ch
+                                        if (ch == 1) {
+                                            val v = shortBuf[base].toFloat() / 32768f
+                                            stereo[f * 2] = v
+                                            stereo[f * 2 + 1] = v
+                                        } else {
+                                            stereo[f * 2] = shortBuf[base].toFloat() / 32768f
+                                            stereo[f * 2 + 1] = shortBuf[base + 1].toFloat() / 32768f
+                                        }
+                                    }
+                                    chunks.add(stereo)
+                                    totalSamples += stereo.size
+                                }
                             }
                         }
                         codec.releaseOutputBuffer(outIdx, false)
@@ -539,15 +611,36 @@ class StudioAudioPlayer(
                         }
                     }
                 }
+
+                if (madeProgress) {
+                    stallCount = 0
+                } else {
+                    stallCount++
+                    if (stallCount >= MAX_DECODE_STALLS) {
+                        Log.w(TAG, "MediaCodec decode stalled on uri=$uri; finishing with $totalSamples samples")
+                        break
+                    }
+                }
             }
 
-            val merged = FloatArray(totalSamples)
-            var off = 0
-            for (c in chunks) {
-                System.arraycopy(c, 0, merged, off, c.size)
-                off += c.size
+            if (!isStillActive()) {
+                chunks.clear()
+                return FloatArray(0) to sampleRate
             }
-            return merged to sampleRate
+
+            return try {
+                val merged = FloatArray(totalSamples)
+                var off = 0
+                for (c in chunks) {
+                    System.arraycopy(c, 0, merged, off, c.size)
+                    off += c.size
+                }
+                chunks.clear()
+                merged to sampleRate
+            } catch (oom: OutOfMemoryError) {
+                chunks.clear()
+                throw IllegalStateException("Low memory while decoding audio file — try a shorter track", oom)
+            }
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -561,6 +654,7 @@ class StudioAudioPlayer(
         private const val TAG = "PrudhviAudioFx"
         // ~64 MB max raw float32 stereo (~3 min @ 44.1 kHz); keeps peak RAM safe during AI separation
         private const val MAX_DECODED_STEREO_SAMPLES = 44100 * 2 * 180
+        private const val MAX_DECODE_STALLS = 500
 
         /** Generate a lush stereo ambient synth + centered vocal-like lead for instant testing. */
         fun generateDemoSynth(sampleRate: Int, durationSec: Int = 10): FloatArray {

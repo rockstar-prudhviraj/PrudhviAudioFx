@@ -129,6 +129,13 @@ class OmniFxService : Service() {
                 _captureActiveFlow.value = active
                 _captureBlockedFlow.value = blocked
                 _captureErrorFlow.value = error
+                if (!active && projectionPromoted) {
+                    mainHandler.post {
+                        if (!_captureActiveFlow.value && projectionPromoted) {
+                            startForegroundCompat(includeMediaProjection = false)
+                        }
+                    }
+                }
                 postNotificationUpdate()
             },
             onSleepRemainingChanged = { seconds ->
@@ -657,6 +664,16 @@ class OmniFxService : Service() {
                 putExtra(EXTRA_SESSION_ID, sessionId)
             }
             safeStartForegroundService(context, intent)
+        }
+
+        fun releaseHeavyCaches(critical: Boolean) {
+            val svc = activeService ?: return
+            if (!_captureActiveFlow.value) {
+                runCatching { svc.localLiveAiSeparator?.reset(deactivate = true) }
+            }
+            if (critical) {
+                runCatching { svc.localStudioPlayer?.releaseStemsIfIdle() }
+            }
         }
 
         fun stopAndExit(context: Context) {

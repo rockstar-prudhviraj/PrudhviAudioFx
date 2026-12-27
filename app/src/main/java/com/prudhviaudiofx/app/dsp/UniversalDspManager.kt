@@ -88,6 +88,7 @@ class UniversalDspManager(
     private var mediaProjection: MediaProjection? = null
     private var captureJob: Job? = null
 
+    private val sleepLock = Any()
     private var sleepJob: Job? = null
 
     fun applyState(newState: OmniFxState) {
@@ -521,8 +522,9 @@ class UniversalDspManager(
                         continue
                     }
                     if (read > 1) {
+                        val evenRead = read and 1.inv()
                         var hasSignal = false
-                        for (idx in 0 until read step 16) {
+                        for (idx in 0 until evenRead step 16) {
                             if (abs(shortBuf[idx].toInt()) > 2) {
                                 hasSignal = true
                                 break
@@ -532,7 +534,7 @@ class UniversalDspManager(
                         if (!hasSignal) {
                             silentBuffers++
                             // Flush stale Live AI buffers after 2.0s of silence (no ghost playback on pause/track change)
-                            val chunkSec = (read / 2).toDouble() / sampleRate.toDouble()
+                            val chunkSec = (evenRead / 2).toDouble() / sampleRate.toDouble()
                             liveAiSeparator?.onInputSilence(chunkSec)
                             if ((silentBuffers > 60) && !reportedBlocked) {
                                 reportedBlocked = true
@@ -553,7 +555,7 @@ class UniversalDspManager(
                         ) {
                             liveAiSeparator.processInterleavedShortsInPlace(
                                 samples = shortBuf,
-                                length = read,
+                                length = evenRead,
                                 sampleRate = sampleRate,
                                 focusMode = snapshot.focusMode,
                             )
@@ -562,18 +564,18 @@ class UniversalDspManager(
                         }
                         processor.processInPlace(
                             samples = shortBuf,
-                            length = read,
+                            length = evenRead,
                             state = snapshot,
                             applyFocusStft = !aiHandled,
                         )
                         phase = applySpatialMathInPlace(
                             samples = shortBuf,
-                            length = read,
+                            length = evenRead,
                             sampleRate = sampleRate,
                             phase = phase,
                             state = snapshot,
                         )
-                        val written = track.write(shortBuf, 0, read)
+                        val written = track.write(shortBuf, 0, evenRead)
                         if (written < 0) {
                             Log.w(TAG, "AudioTrack.write returned error=$written; stopping capture")
                             reportedError = "Audio output interrupted (code $written)."
@@ -676,25 +678,32 @@ class UniversalDspManager(
     }
 
     fun startSleepTimer(minutes: Int) {
-        sleepJob?.cancel()
-        sleepJob = null
         val safeMinutes = minutes.coerceIn(0, MAX_SLEEP_MINUTES)
-        if (safeMinutes <= 0) {
-            onSleepRemainingChanged(0)
-            return
-        }
-        var remainingSeconds = safeMinutes * 60
-        onSleepRemainingChanged(remainingSeconds)
-        sleepJob = scope.launch {
-            while ((remainingSeconds > 0) && isActive) {
-                delay(1.seconds)
-                remainingSeconds--
+        val newJob: Job?
+        synchronized(sleepLock) {
+            sleepJob?.cancel()
+            sleepJob = null
+            if (safeMinutes <= 0) {
+                newJob = null
+            } else {
+                var remainingSeconds = safeMinutes * 60
                 onSleepRemainingChanged(remainingSeconds)
+                newJob = scope.launch {
+                    while ((remainingSeconds > 0) && isActive) {
+                        delay(1.seconds)
+                        remainingSeconds--
+                        onSleepRemainingChanged(remainingSeconds)
+                    }
+                    if (isActive) {
+                        stopSystemCapture()
+                        onSleepFinished()
+                    }
+                }
+                sleepJob = newJob
             }
-            if (isActive) {
-                stopSystemCapture()
-                onSleepFinished()
-            }
+        }
+        if (newJob == null) {
+            onSleepRemainingChanged(0)
         }
     }
 
@@ -711,8 +720,10 @@ class UniversalDspManager(
     fun isGlobalMixFailed(): Boolean = globalMixFailed
 
     fun releaseAll() {
-        sleepJob?.cancel()
-        sleepJob = null
+        synchronized(sleepLock) {
+            sleepJob?.cancel()
+            sleepJob = null
+        }
         onSleepRemainingChanged(0)
         stopSystemCapture()
 

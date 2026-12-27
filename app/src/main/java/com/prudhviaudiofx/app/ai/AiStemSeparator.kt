@@ -281,9 +281,15 @@ object AiStemSeparator {
 
             OnnxTensor.createTensor(env, FloatBuffer.wrap(specData), shape).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { result ->
-                    val outTensor = result[0] as OnnxTensor
-                    val outArr = FloatArray(4 * DIM_F * DIM_T)
-                    outTensor.floatBuffer.get(outArr)
+                    val outTensor = result[0] as? OnnxTensor
+                        ?: throw IllegalStateException("Unexpected ONNX output tensor type")
+                    val outBuf = outTensor.floatBuffer
+                    val expected = 4 * DIM_F * DIM_T
+                    if (outBuf.remaining() < expected) {
+                        throw IllegalStateException("ONNX output buffer too small (${outBuf.remaining()} < $expected)")
+                    }
+                    val outArr = FloatArray(expected)
+                    outBuf.get(outArr)
                     val (instL, instR) = istftChunk(outArr)
                     for (i in 0 until CHUNK_SIZE) {
                         val l = instL[i] * COMPENSATE

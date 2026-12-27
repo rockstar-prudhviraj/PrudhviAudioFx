@@ -67,6 +67,12 @@ class LiveAiSeparator(
     private var consecErrors = 0
     @Volatile
     private var backoffUntilMs = 0L
+    @Volatile
+    private var cachedPowerManager: PowerManager? = null
+    @Volatile
+    private var lastThermalCheckMs = 0L
+    @Volatile
+    private var cachedThermalStatus = 0
     private var stateGen = 0
 
     val statusTag: String
@@ -254,14 +260,19 @@ class LiveAiSeparator(
         val inFrames = frameCount.coerceIn(0, stereoFloats.size / 2)
         if (inFrames <= 0) return false
 
-        // Thermal protection (Android 10+): keep phone cool & avoid OS throttling
+        // Thermal protection (Android 10+): throttled to once every 2s to avoid real-time Binder IPC jitter
         val ctx = contextProvider?.invoke()
         if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val thermal = runCatching {
-                val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
-            }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
-            if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+            if ((nowMs - lastThermalCheckMs) >= THERMAL_CHECK_INTERVAL_MS) {
+                lastThermalCheckMs = nowMs
+                cachedThermalStatus = runCatching {
+                    val pm = cachedPowerManager ?: (ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.also {
+                        cachedPowerManager = it
+                    }
+                    pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+                }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+            }
+            if (cachedThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
                 backoffUntilMs = nowMs + 20_000L
                 reset(deactivate = false)
                 emitStatus("ai_thermal", "Device warm — switched to cool STFT focus")
@@ -555,6 +566,9 @@ class LiveAiSeparator(
                     AiStemSeparator.runChunk(ctx, mixL, mixR, cancelDownloadFlag)
                 }
                 val elapsedSec = (System.nanoTime() - t0) / 1.0e9
+                if (instL.size < AiStemSeparator.CHUNK_SIZE || instR.size < AiStemSeparator.CHUNK_SIZE) {
+                    throw IllegalStateException("AI returned incomplete audio chunk (${instL.size}, ${instR.size})")
+                }
 
                 val instChunk = FloatArray(AiStemSeparator.CHUNK_SIZE * 2)
                 val vocChunk = FloatArray(AiStemSeparator.CHUNK_SIZE * 2)
@@ -629,6 +643,7 @@ class LiveAiSeparator(
                 }
                 Log.w(TAG, "Live AI worker error (#$errCount): ${t.message}")
                 if (errCount >= 3) {
+                    reset(deactivate = false)
                     emitStatus("ai_fallback", "AI paused temporarily — live STFT active")
                     runCatching { Thread.sleep(1000L) }
                 } else {
@@ -653,6 +668,7 @@ class LiveAiSeparator(
         private const val SILENCE_RMS_THRESH = 1.0e-4
         private const val SILENCE_FLUSH_SEC = 2.0
         private const val PREBUFFER_INFLIGHT_MS = 550L
+        private const val THERMAL_CHECK_INTERVAL_MS = 2_000L
 
         private val OVERLAP_RAMP = FloatArray(OVERLAP_FRAMES) { i ->
             (0.5 * (1.0 - cos(PI * i.toDouble() / (OVERLAP_FRAMES - 1).coerceAtLeast(1)))).toFloat()

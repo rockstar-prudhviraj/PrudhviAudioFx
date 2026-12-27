@@ -392,4 +392,45 @@ class OmniFxV13Test {
         val expanded = afterPreset.copy(windowScale = com.prudhviaudiofx.app.model.WindowScale.EXPANDED).sanitized()
         assertEquals(com.prudhviaudiofx.app.model.WindowScale.EXPANDED, expanded.windowScale)
     }
+
+    @Test
+    fun longTermDspSoak_handlesExtremeModesOddLengthsAndZeroNaN() {
+        val processor = com.prudhviaudiofx.app.dsp.UniversalDspManager.CaptureFxProcessor(48000)
+        val modes = AudioFocus.entries
+        val reverbs = ReverbMode.entries
+        var phase = 0.0
+        val buf = ShortArray(2049) // intentionally odd size to verify alignment safety
+
+        repeat(400) { iter ->
+            val freq = 80.0 + (iter % 12) * 180.0
+            for (i in 0 until 1024) {
+                val s = (sin(2.0 * PI * freq * i / 48000.0) * 16000.0).toInt().toShort()
+                buf[i * 2] = s
+                buf[i * 2 + 1] = (-s.toInt()).toShort()
+            }
+            val state = OmniFxState(
+                enabled = (iter % 10) != 0,
+                bassDb = if (iter % 3 == 0) Float.NaN else 12f,
+                midDb = if (iter % 5 == 0) Float.POSITIVE_INFINITY else -6f,
+                trebleDb = 8f,
+                surround3d = (iter * 137) % 1001,
+                eightD = (iter % 2) == 0,
+                eightDRate = if (iter % 7 == 0) Float.NaN else 0.65f,
+                reverbMode = reverbs[iter % reverbs.size],
+                reverbAmount = if (iter % 4 == 0) Float.NaN else 0.55f,
+                playbackSpeed = if (iter % 6 == 0) 0.78f else if (iter % 6 == 3) 1.25f else 1.0f,
+                focusMode = modes[iter % modes.size],
+            ).sanitized()
+            processor.processInPlace(buf, buf.size and 1.inv(), state, applyFocusStft = true)
+            phase = com.prudhviaudiofx.app.dsp.UniversalDspManager.applySpatialMathInPlace(
+                samples = buf,
+                length = buf.size and 1.inv(),
+                sampleRate = 48000,
+                phase = if (iter % 9 == 0) Double.NaN else phase,
+                state = state,
+            )
+            assertTrue("Phase must stay finite across soak test", phase.isFinite())
+        }
+        processor.reset()
+    }
 }

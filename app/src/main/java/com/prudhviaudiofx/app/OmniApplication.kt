@@ -40,15 +40,17 @@ class OmniApplication : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
-            Log.i(TAG, "Memory trim (level=$level); releasing cached ONNX session")
+            Log.i(TAG, "Memory trim (level=$level); releasing cached ONNX session and idle buffers")
             runCatching { AiStemSeparator.releaseSession() }
+            runCatching { com.prudhviaudiofx.app.service.OmniFxService.releaseHeavyCaches(critical = false) }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        Log.w(TAG, "System low memory; releasing cached ONNX session")
+        Log.w(TAG, "System low memory; releasing cached ONNX session and idle buffers")
         runCatching { AiStemSeparator.releaseSession() }
+        runCatching { com.prudhviaudiofx.app.service.OmniFxService.releaseHeavyCaches(critical = true) }
     }
 
     companion object {
